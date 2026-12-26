@@ -4,8 +4,10 @@
 
   const MINUTE_MS = 60 * 1000;
   const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
   const MAX_TICK_MS = 3000;
   const MAX_PROCESSED = 300;
+  const MAX_GAME_TIMES = 1000;
 
   const DEFAULTS = Object.freeze({
     maxDailyMinutes: 60,
@@ -18,7 +20,7 @@
   const REASON_ORDER = ['dailyTime', 'dailyGames', 'winStreak', 'lossStreak'];
   const REASON_LABELS = Object.freeze({
     dailyTime: 'Daily time limit reached',
-    dailyGames: 'Daily game limit reached',
+    dailyGames: '24-hour game limit reached',
     winStreak: 'Winning streak cooldown',
     lossStreak: 'Losing streak cooldown',
   });
@@ -68,6 +70,17 @@
     return d.getTime();
   }
 
+  function dayStart(now) {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  }
+
+  function gameTimesInWindow(times, now) {
+    const cutoff = now - DAY_MS;
+    return times.filter(t => t > cutoff);
+  }
+
   function sanitizeState(raw, now) {
     const r = raw && typeof raw === 'object' ? raw : {};
     const usage = r.usage && typeof r.usage === 'object' ? r.usage : {};
@@ -85,12 +98,29 @@
     const until = nonNegNumber(cooldown.until, 0);
     const reason = cooldown.reason === 'winStreak' || cooldown.reason === 'lossStreak' ? cooldown.reason : null;
 
+    let gameTimes = [];
+    let games = 0;
+    if (Array.isArray(usage.gameTimes)) {
+      gameTimes = usage.gameTimes
+        .map(Number)
+        .filter(t => Number.isFinite(t) && t > 0)
+        .sort((a, b) => a - b)
+        .slice(-MAX_GAME_TIMES);
+      games = gameTimesInWindow(gameTimes, now).length;
+    } else if (Number(usage.games) > 0 && usage.date === dateKey(now)) {
+      // Legacy state only had a per-day counter; place those games at local midnight so they age out at the next midnight.
+      const legacy = Math.min(MAX_GAME_TIMES, Math.floor(nonNegNumber(usage.games, 0)));
+      gameTimes = new Array(legacy).fill(dayStart(now));
+      games = 0; // rollover recomputes and persists the migrated state
+    }
+
     return {
       settings: normalizeSettings(r.settings),
       usage: {
         date: typeof usage.date === 'string' ? usage.date : dateKey(now),
         timeMs: nonNegNumber(usage.timeMs, 0),
-        games: nonNegInt(usage.games, 0),
+        games,
+        gameTimes,
       },
       streaks: {
         wins: nonNegInt(streaks.wins, 0),
@@ -105,13 +135,27 @@
     };
   }
 
-  // Resets daily counters and streaks at local midnight. Cooldown timestamps are absolute and survive midnight.
+  // Time and streaks reset at local midnight. Game count is a rolling 24-hour window; cooldowns are absolute.
   function rollover(state, now) {
     let changed = false;
     const key = dateKey(now);
     if (!state.usage || state.usage.date !== key) {
-      state.usage = { date: key, timeMs: 0, games: 0 };
+      state.usage = state.usage || { gameTimes: [], games: 0 };
+      state.usage.date = key;
+      state.usage.timeMs = 0;
       state.streaks = { wins: 0, losses: 0 };
+      changed = true;
+    }
+    const times = Array.isArray(state.usage.gameTimes) ? state.usage.gameTimes : [];
+    const kept = gameTimesInWindow(times, now);
+    if (kept.length !== times.length) {
+      state.usage.gameTimes = kept;
+      changed = true;
+    } else if (!Array.isArray(state.usage.gameTimes)) {
+      state.usage.gameTimes = kept;
+    }
+    if (state.usage.games !== kept.length) {
+      state.usage.games = kept.length;
       changed = true;
     }
     if (state.cooldown && state.cooldown.until && state.cooldown.until <= now) {
@@ -130,7 +174,10 @@
       reasons.push({ type: 'dailyTime', until: midnight });
     }
     if (s.maxDailyGames > 0 && state.usage.games >= s.maxDailyGames) {
-      reasons.push({ type: 'dailyGames', until: midnight });
+      const times = gameTimesInWindow(state.usage.gameTimes || [], now);
+      const idx = Math.max(0, times.length - s.maxDailyGames);
+      const until = (times[idx] !== undefined ? times[idx] : now) + DAY_MS;
+      reasons.push({ type: 'dailyGames', until });
     }
     if (state.cooldown.until > now) {
       const type = state.cooldown.reason === 'winStreak' ? 'winStreak' : 'lossStreak';
@@ -176,7 +223,11 @@
 
     state.processed[gameId] = now;
     pruneProcessed(state.processed);
-    state.usage.games += 1;
+    const times = gameTimesInWindow(state.usage.gameTimes || [], now);
+    times.push(now);
+    times.sort((a, b) => a - b);
+    state.usage.gameTimes = times.slice(-MAX_GAME_TIMES);
+    state.usage.games = state.usage.gameTimes.length;
 
     const s = state.settings;
     let triggered = null;
@@ -241,6 +292,7 @@
   const Core = {
     MINUTE_MS,
     HOUR_MS,
+    DAY_MS,
     MAX_TICK_MS,
     DEFAULTS,
     REASON_ORDER,

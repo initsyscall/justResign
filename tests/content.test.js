@@ -219,6 +219,21 @@ test('time only accumulates while tab is visible and focused; results still dete
   assert.equal(env.ticks()[0].ms, 2000);
 });
 
+test('counts unrated (casual) games the same as rated games', () => {
+  const payload = pageModule({ gameId: 'qqqqqqqq', color: 'white' });
+  payload.data.game.rated = false;
+  const env = createContentEnv({
+    href: 'https://lichess.org/qqqqqqqq/white',
+    scripts: [payload],
+  });
+  env.tick();
+  env.result = '1-0';
+  env.tick();
+  assert.equal(env.gameEnds().length, 1);
+  assert.equal(env.gameEnds()[0].outcome, 'win');
+  assert.equal(env.gameEnds()[0].gameId, 'qqqqqqqq');
+});
+
 test('username falls back to embedded page userId when the header user tag is absent', () => {
   const env = createContentEnv({
     href: 'https://lichess.org/',

@@ -85,6 +85,7 @@
     const info = getGameInfo();
     if (!info || reportedGames.has(info.gameId)) return;
 
+    // Both rated and unrated (casual) games render the same result element and are counted.
     const text = (resultEl.textContent || '').replace(/\s+/g, '');
     let outcome;
     if (text === '1-0' || text === '0-1') {

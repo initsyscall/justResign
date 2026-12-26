@@ -220,7 +220,7 @@ test('two losses trigger cooldown that survives midnight and unlocks at its abso
   env.fireAlarm();
   state = await env.send({ type: 'GET_STATE' });
   assert.equal(state.usage.date, '2026-06-16');
-  assert.equal(state.usage.games, 0);
+  assert.equal(state.usage.games, 2); // 23:50 games are still inside the rolling 24h window
   assert.equal(state.usage.timeMs, 0);
   assert.deepEqual(state.streaks, { wins: 0, losses: 0 });
   assertLocked(env, state, 'lossStreak');
@@ -298,27 +298,41 @@ test('daily games lock + cooldown together use max unlock time; daily time overr
 
   const midnight = new Date(2026, 5, 16, 0, 0, 0).getTime();
   const cooldownUntil = start + 4 * 60 * 60 * 1000; // 02:00 next day
+  const gameUntil = start + Core.DAY_MS; // 22:00 next day, 24h after the games
   assertLocked(env, state, 'dailyGames');
   assert.deepEqual(state.reasons, [
-    { type: 'dailyGames', until: midnight },
+    { type: 'dailyGames', until: gameUntil },
     { type: 'lossStreak', until: cooldownUntil },
   ]);
-  assert.equal(state.unlockAt, cooldownUntil);
-  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+  assert.equal(state.unlockAt, gameUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), gameUntil);
 
-  // At midnight daily lock clears but cooldown keeps the site locked.
+  // At midnight the 24h game window and the cooldown both still hold; daily time/streaks reset only.
   env.now = midnight;
   env.fireAlarm();
   state = await env.send({ type: 'GET_STATE' });
-  assertLocked(env, state, 'lossStreak');
-  assert.deepEqual(state.reasons, [{ type: 'lossStreak', until: cooldownUntil }]);
-  assert.equal(state.unlockAt, cooldownUntil);
-  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+  assertLocked(env, state, 'dailyGames');
+  assert.deepEqual(state.reasons, [
+    { type: 'dailyGames', until: gameUntil },
+    { type: 'lossStreak', until: cooldownUntil },
+  ]);
+  assert.equal(state.unlockAt, gameUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), gameUntil);
 
+  // Cooldown ends at 02:00; game limit still holds until the games age out at 22:00.
   env.now = cooldownUntil;
   env.fireAlarm();
   state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'dailyGames');
+  assert.deepEqual(state.reasons, [{ type: 'dailyGames', until: gameUntil }]);
+  assert.equal(state.unlockAt, gameUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), gameUntil);
+
+  env.now = gameUntil;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
   assertUnlocked(env, state);
+  assert.equal(state.usage.games, 0);
 
   // Separate day: daily time lock has priority over a cooldown, unlock is the later of the two.
   const env2Start = new Date(2026, 5, 17, 10, 0, 0).getTime();
@@ -339,6 +353,62 @@ test('daily games lock + cooldown together use max unlock time; daily time overr
   env2.fireAlarm();
   state = await env2.send({ type: 'GET_STATE' });
   assertUnlocked(env2, state);
+});
+
+test('game limit is a rolling 24h window: staggered games age out oldest-first across midnight', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 10, 0, 0).getTime();
+  const env = createEnv(start);
+  await setSettings(env, { maxDailyMinutes: 0, maxDailyGames: 0, maxWinStreak: 0, maxLossStreak: 0 });
+
+  await env.send({ type: 'GAME_END', gameId: 'm1111111', outcome: 'win', username: 'Hal' });
+  env.now = start + Core.HOUR_MS;
+  await env.send({ type: 'GAME_END', gameId: 'm2222222', outcome: 'loss', username: 'Hal' });
+  env.now = start + 2 * Core.HOUR_MS;
+  let state = await env.send({ type: 'GAME_END', gameId: 'm3333333', outcome: 'draw', username: 'Hal' });
+  assert.equal(state.usage.games, 3);
+  assert.equal(state.locked, false);
+
+  // Lower limit to 2: 3 games in window; unlock when the second-oldest ages out, leaving 1 < 2.
+  state = await setSettings(env, { maxDailyGames: 2 });
+  const until = start + Core.HOUR_MS + Core.DAY_MS;
+  assertLocked(env, state, 'dailyGames');
+  assert.deepEqual(state.reasons, [{ type: 'dailyGames', until }]);
+  assert.equal(state.unlockAt, until);
+
+  // Oldest game ages out after 24h, but 2 games still remain at the limit.
+  env.now = start + Core.DAY_MS + 30 * 60 * 1000;
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'dailyGames');
+  assert.equal(state.usage.games, 2);
+
+  env.now = until - 1;
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'dailyGames');
+  assert.equal(state.usage.games, 2);
+
+  env.now = until;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  assert.equal(state.usage.games, 1);
+  assert.equal(state.usage.date, '2026-06-16');
+  assert.deepEqual(state.streaks, { wins: 0, losses: 0 });
+});
+
+test('legacy per-day game counter migrates to rolling 24h timestamps', () => {
+  const now = new Date(2026, 5, 15, 12, 0, 0).getTime();
+  const dayStart = new Date(2026, 5, 15, 0, 0, 0).getTime();
+  const state = Core.sanitizeState(
+    { usage: { date: '2026-06-15', timeMs: 5000, games: 4 }, settings: SETTINGS },
+    now,
+  );
+  assert.deepEqual(state.usage.gameTimes, [dayStart, dayStart, dayStart, dayStart]);
+  assert.equal(state.usage.games, 0);
+  assert.equal(Core.rollover(state, now), true);
+  assert.equal(state.usage.games, 4);
+  assert.equal(state.usage.timeMs, 5000);
+  assert.equal(Core.rollover(state, now), false);
 });
 
 test('saving settings applies immediately, normalizes values, and can lock or unlock', async t => {

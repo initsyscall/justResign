@@ -69,7 +69,7 @@ function snapshot(state, lock, now) {
     ok: true,
     username: state.username,
     settings: state.settings,
-    usage: state.usage,
+    usage: { date: state.usage.date, timeMs: state.usage.timeMs, games: state.usage.games },
     streaks: state.streaks,
     cooldown: state.cooldown,
     locked: lock.locked,

@@ -32,9 +32,9 @@
       $('status-note').textContent =
         'Unlocks at ' + Core.formatClock(s.unlockAt) + (others.length ? ' · Also: ' + others.join(', ') : '');
     } else {
-      $('status-time').textContent = 'Resets in ' + Core.formatCountdown(s.nextMidnight - now);
+      $('status-time').textContent = 'Time resets in ' + Core.formatCountdown(s.nextMidnight - now);
       $('status-reason').textContent = 'Lichess is available';
-      $('status-note').textContent = 'Daily limits reset at local midnight.';
+      $('status-note').textContent = 'Time resets at local midnight · games use a rolling 24h window.';
     }
 
     const st = s.settings;

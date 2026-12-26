@@ -30,7 +30,7 @@
       card.classList.add('unlocked');
       $('reason').textContent = 'You are free to play again.';
       $('countdown').textContent = 'Unlocked';
-      $('note').textContent = 'Daily limits are still active for today.';
+      $('note').textContent = 'Limits are still active.';
       $('unlocked').classList.remove('hidden');
       $('locked-actions').classList.add('hidden');
     }
