@@ -96,6 +96,18 @@ a {
   display: none !important;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -444,66 +456,246 @@ input:focus-visible {
 
 /* Blocked page */
 body.blocked-page {
+  position: relative;
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: clamp(16px, 4vw, 40px);
+  overflow-x: hidden;
+  background:
+    radial-gradient(60rem 36rem at 50% -15%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    radial-gradient(40rem 30rem at 85% 110%, color-mix(in srgb, var(--danger) 10%, transparent), transparent 65%),
+    var(--bg);
+}
+
+.ambient {
+  position: fixed;
+  inset: -20%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(closest-side at 35% 35%, color-mix(in srgb, var(--accent) 12%, transparent), transparent),
+    radial-gradient(closest-side at 70% 65%, color-mix(in srgb, var(--ok) 9%, transparent), transparent);
+  filter: blur(20px);
+  opacity: 0.85;
+  animation: ambientDrift 18s ease-in-out infinite alternate;
 }
 
 .blocked-card {
-  width: min(440px, 100%);
-  padding: 32px 28px;
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  padding: clamp(26px, 5vw, 44px);
   display: grid;
   justify-items: center;
   text-align: center;
-  gap: 10px;
+  gap: 14px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  box-shadow:
+    0 30px 80px -20px color-mix(in srgb, var(--bg) 80%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  backdrop-filter: blur(18px);
+  overflow: hidden;
+  animation: cardIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.blocked-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+}
+
+.blocked-card.tone-win::before {
+  background: linear-gradient(90deg, transparent, var(--ok), transparent);
+}
+
+.blocked-card.tone-loss::before {
+  background: linear-gradient(90deg, transparent, var(--danger), transparent);
+}
+
+.blocked-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
 }
 
 .blocked-card .hero-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  margin-bottom: 4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .blocked-card h1 {
-  font-size: 28px;
-  letter-spacing: -0.015em;
+  margin: 2px 0 0;
+  font-size: clamp(28px, 5vw, 38px);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
 }
 
 .blocked-card .reason {
   margin: 0;
-  font-size: 16px;
-  font-weight: 650;
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
   color: var(--danger-text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.blocked-card.tone-win .reason,
+.blocked-card.unlocked .reason {
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.timer {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+
+.timer-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .blocked-card .countdown {
   margin: 0;
-  font-size: 30px;
+  font-size: clamp(34px, 8.5vw, 60px);
   font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
   color: var(--accent);
+  text-shadow: 0 0 40px color-mix(in srgb, var(--accent) 24%, transparent);
+  white-space: nowrap;
+}
+
+.blocked-card.tone-win .countdown {
+  color: var(--ok);
+  text-shadow: 0 0 40px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+
+.blocked-card.unlocked .countdown {
+  color: var(--ok);
+  text-shadow: 0 0 40px color-mix(in srgb, var(--ok) 22%, transparent);
 }
 
 .blocked-card .note {
   margin: 0;
-  font-size: 12px;
+  max-width: 44ch;
+  min-height: 1.5em;
   color: var(--muted);
-  min-height: 1.4em;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
-.blocked-card.unlocked .reason,
-.blocked-card.unlocked .countdown {
+.quote {
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 16px 18px;
+  display: grid;
+  gap: 9px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid var(--danger-border);
+  background: color-mix(in srgb, var(--danger-bg) 85%, var(--surface));
+}
+
+.quote.win {
+  border-color: var(--ok-border);
+  background: color-mix(in srgb, var(--ok-bg) 85%, var(--surface));
+}
+
+.quote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quote-kind {
+  color: var(--danger-text);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.quote.win .quote-kind {
   color: var(--ok);
 }
 
+.quote-mark {
+  height: 14px;
+  color: color-mix(in srgb, var(--danger) 55%, transparent);
+  font: 700 30px/0.7 Georgia, 'Times New Roman', serif;
+}
+
+.quote.win .quote-mark {
+  color: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.quote-text {
+  margin: 0;
+  min-height: 4.65em;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.55;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.quote-text.switching {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
 .blocked-card .actions {
-  margin-top: 10px;
+  margin-top: 6px;
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: center;
+}
+
+@keyframes cardIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ambientDrift {
+  from {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(2%, 2%, 0) scale(1.06);
+  }
 }
 
 @media (max-width: 480px) {
@@ -512,10 +704,24 @@ body.blocked-page {
     flex-direction: column;
     gap: 8px;
   }
+
+  .blocked-card {
+    border-radius: 18px;
+  }
+
+  .quote {
+    padding: 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bar > span {
+  .bar > span,
+  .quote-text {
     transition: none;
+  }
+
+  .blocked-card,
+  .ambient {
+    animation: none;
   }
 }

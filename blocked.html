@@ -7,12 +7,29 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body class="blocked-page">
-    <main id="card" class="card blocked-card" aria-live="polite">
-      <img class="hero-icon" src="icons/icon128.png" alt="" width="64" height="64" />
-      <h1>Time to resign.</h1>
+    <div class="ambient" aria-hidden="true"></div>
+    <main id="card" class="card blocked-card">
+      <header class="blocked-head">
+        <img class="hero-icon" src="icons/icon128.png" alt="" width="48" height="48" />
+        <span class="blocked-brand">JustResign</span>
+      </header>
+
+      <h1 id="headline">Time to resign.</h1>
       <p id="reason" class="reason">Checking lock status…</p>
-      <p id="countdown" class="countdown">…</p>
-      <p id="note" class="note"></p>
+
+      <section class="timer" aria-label="Lock countdown">
+        <span id="countdown-label" class="timer-label">Unlocks in</span>
+        <p id="countdown" class="countdown">…</p>
+        <p id="note" class="note"></p>
+      </section>
+
+      <figure id="quote" class="quote hidden">
+        <div class="quote-head">
+          <span id="quote-kind" class="quote-kind"></span>
+          <span class="quote-mark" aria-hidden="true">“</span>
+        </div>
+        <blockquote id="quote-text" class="quote-text"></blockquote>
+      </figure>
 
       <div id="unlocked" class="actions hidden">
         <a class="btn btn-primary" href="https://lichess.org/">Continue to Lichess</a>
@@ -22,6 +39,8 @@
         <button id="open-settings" class="ghost" type="button">Settings</button>
       </div>
     </main>
+
+    <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
 
     <script src="core.js"></script>
     <script src="blocked.js"></script>
