@@ -1,0 +1,434 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const Core = require('../core.js');
+const BACKGROUND = path.join(__dirname, '..', 'background.js');
+const BLOCKED_URL = 'chrome-extension://justresign-test/blocked.html';
+const realDateNow = Date.now;
+
+function isLichessUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (u.hostname === 'lichess.org' || u.hostname.endsWith('.lichess.org'));
+  } catch (_) {
+    return false;
+  }
+}
+
+function createEnv(startNow) {
+  const store = {};
+  const env = {
+    now: startNow,
+    rules: [],
+    alarms: new Map(),
+    tabs: [
+      { id: 1, url: 'https://lichess.org/' },
+      { id: 2, url: 'https://lichess.org/puzzles' },
+      { id: 3, url: 'https://example.com/' },
+    ],
+    listeners: { message: [], installed: [], startup: [], alarm: [], tabUpdated: [] },
+    openedOptions: 0,
+  };
+
+  const api = {
+    runtime: {
+      getURL: p => (p.startsWith('/') ? 'chrome-extension://justresign-test' + p : 'chrome-extension://justresign-test/' + p),
+      onMessage: { addListener: fn => env.listeners.message.push(fn) },
+      onInstalled: { addListener: fn => env.listeners.installed.push(fn) },
+      onStartup: { addListener: fn => env.listeners.startup.push(fn) },
+      openOptionsPage: async () => {
+        env.openedOptions += 1;
+      },
+    },
+    storage: {
+      local: {
+        get: async key => ({ [key]: store[key] }),
+        set: async obj => Object.assign(store, obj),
+      },
+    },
+    alarms: {
+      create: async (name, info) => {
+        env.alarms.set(name, info.when);
+      },
+      clear: async name => {
+        env.alarms.delete(name);
+      },
+      onAlarm: { addListener: fn => env.listeners.alarm.push(fn) },
+    },
+    declarativeNetRequest: {
+      updateDynamicRules: async ({ removeRuleIds, addRules }) => {
+        env.rules = env.rules.filter(r => !removeRuleIds.includes(r.id)).concat(addRules);
+      },
+    },
+    tabs: {
+      query: async ({ url }) => env.tabs.filter(t => isLichessUrl(t.url) && url.some(p => p.startsWith('https://'))),
+      update: async (id, { url }) => {
+        const tab = env.tabs.find(t => t.id === id);
+        if (tab) tab.url = url;
+        return tab;
+      },
+      onUpdated: { addListener: fn => env.listeners.tabUpdated.push(fn) },
+    },
+  };
+
+  delete require.cache[require.resolve(BACKGROUND)];
+  globalThis.chrome = api;
+  globalThis.browser = undefined;
+  globalThis.JustResignCore = Core;
+  Date.now = () => env.now;
+  require(BACKGROUND);
+
+  env.store = store;
+  env.send = msg =>
+    new Promise(resolve => {
+      env.listeners.message[0](msg, {}, resolve);
+    });
+  env.fireAlarm = (name = 'justresign-unlock') => {
+    env.alarms.delete(name); // one-shot alarm removes itself when it fires
+    env.listeners.alarm[0]({ name });
+  };
+  env.fireTabUpdated = (tabId, url) => {
+    const tab = env.tabs.find(t => t.id === tabId) || { id: tabId, url };
+    env.listeners.tabUpdated[0](tabId, { url }, tab);
+  };
+  env.advance = ms => {
+    env.now += ms;
+  };
+  return env;
+}
+
+function restore() {
+  Date.now = realDateNow;
+  delete globalThis.chrome;
+  delete globalThis.browser;
+  delete globalThis.JustResignCore;
+  delete require.cache[require.resolve(BACKGROUND)];
+}
+
+const SETTINGS = {
+  maxDailyMinutes: 60,
+  maxDailyGames: 10,
+  maxWinStreak: 3,
+  maxLossStreak: 2,
+  cooldownHours: 4,
+};
+
+async function setSettings(env, overrides) {
+  const res = await env.send({ type: 'SAVE_SETTINGS', settings: { ...SETTINGS, ...overrides } });
+  assert.equal(res.ok, true);
+  return res;
+}
+
+function assertLocked(env, res, reason) {
+  assert.equal(res.locked, true, 'expected locked');
+  assert.equal(res.reason, reason);
+  assert.equal(env.rules.length, 2, 'expected 2 DNR rules');
+  assert.equal(env.rules[0].action.redirect.extensionPath, '/blocked.html');
+  assert.deepEqual(env.rules[0].condition.requestDomains, ['lichess.org']);
+  assert.ok(env.rules[0].condition.resourceTypes.includes('main_frame'));
+  assert.equal(env.rules[1].action.type, 'block');
+}
+
+function assertUnlocked(env, res) {
+  assert.equal(res.locked, false, 'expected unlocked');
+  assert.equal(res.reason, null);
+  assert.equal(res.unlockAt, 0);
+  assert.equal(env.rules.length, 0, 'expected no DNR rules');
+  assert.equal(env.alarms.size, 0, 'expected no alarm');
+}
+
+test('defaults, username, active time accumulation and daily time lock', async t => {
+  t.after(restore);
+  const env = createEnv(new Date(2026, 5, 15, 10, 0, 0).getTime());
+
+  let state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  assert.deepEqual(state.settings, SETTINGS);
+  assert.equal(state.username, '');
+  assert.equal(state.usage.timeMs, 0);
+  assert.equal(state.usage.date, '2026-06-15');
+
+  state = await env.send({ type: 'TICK', ms: 2000, username: 'Alice' });
+  assert.equal(state.username, 'Alice');
+  assert.equal(state.usage.timeMs, 2000);
+  assert.equal(state.usage.date, '2026-06-15');
+
+  // One TICK can never add more than MAX_TICK_MS (guards against sleep/background gaps).
+  state = await env.send({ type: 'TICK', ms: 999999, username: 'Alice' });
+  assert.equal(state.usage.timeMs, 2000 + Core.MAX_TICK_MS);
+  assert.equal(state.usage.timeMs, 5000);
+
+  await setSettings(env, { maxDailyMinutes: 1 });
+  const midnight = new Date(2026, 5, 16, 0, 0, 0).getTime();
+
+  // 28 * 2s = 56s, total 61s > 60s.
+  for (let i = 0; i < 28; i++) {
+    state = await env.send({ type: 'TICK', ms: 2000, username: 'Alice' });
+    if (i < 27) assert.equal(state.locked, false);
+  }
+
+  assertLocked(env, state, 'dailyTime');
+  assert.equal(state.unlockAt, midnight);
+  assert.equal(env.alarms.get('justresign-unlock'), midnight);
+  assert.equal(env.tabs[0].url, BLOCKED_URL);
+  assert.equal(env.tabs[1].url, BLOCKED_URL);
+  assert.equal(env.tabs[2].url, 'https://example.com/');
+
+  // Daily counters roll over at local midnight; rule and alarm clear via reconcile.
+  env.now = new Date(2026, 5, 16, 0, 0, 1).getTime();
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  assert.equal(state.usage.timeMs, 0);
+  assert.equal(state.usage.games, 0);
+  assert.equal(state.usage.date, '2026-06-16');
+  assert.equal(state.username, 'Alice');
+});
+
+test('two losses trigger cooldown that survives midnight and unlocks at its absolute end', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 23, 50, 0).getTime();
+  const env = createEnv(start);
+
+  let state = await env.send({ type: 'TICK', ms: 2000, username: 'Bob' });
+  assert.equal(state.usage.timeMs, 2000);
+
+  state = await env.send({ type: 'GAME_END', gameId: 'aaaaaaaa', outcome: 'loss', username: 'Bob' });
+  assert.equal(state.locked, false);
+  assert.equal(state.usage.games, 1);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
+
+  // Duplicate result from a reload/race is ignored.
+  state = await env.send({ type: 'GAME_END', gameId: 'aaaaaaaa', outcome: 'loss', username: 'Bob' });
+  assert.equal(state.usage.games, 1);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
+
+  state = await env.send({ type: 'GAME_END', gameId: 'bbbbbbbb', outcome: 'loss', username: 'Bob' });
+  const cooldownUntil = start + 4 * 60 * 60 * 1000;
+  assertLocked(env, state, 'lossStreak');
+  assert.equal(state.usage.games, 2);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 2 });
+  assert.deepEqual(state.reasons, [{ type: 'lossStreak', until: cooldownUntil }]);
+  assert.equal(state.unlockAt, cooldownUntil);
+  assert.equal(env.tabs[0].url, BLOCKED_URL);
+  assert.equal(env.tabs[1].url, BLOCKED_URL);
+  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+
+  // 00:01 next day: daily counters/streaks reset, cooldown persists.
+  env.now = new Date(2026, 5, 16, 0, 1, 0).getTime();
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(state.usage.date, '2026-06-16');
+  assert.equal(state.usage.games, 0);
+  assert.equal(state.usage.timeMs, 0);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 0 });
+  assertLocked(env, state, 'lossStreak');
+  assert.equal(state.unlockAt, cooldownUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+
+  // Early alarm: still locked, alarm rescheduled for the real end.
+  env.now = cooldownUntil - 5000;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'lossStreak');
+  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+
+  // Cooldown ends at 03:50, not midnight.
+  env.now = cooldownUntil;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  assert.deepEqual(state.cooldown, { until: 0, reason: null });
+  assert.equal(state.usage.date, '2026-06-16');
+});
+
+test('winning streak cooldown, draw breaks streak, cooldown re-triggers on next win', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 10, 0, 0).getTime();
+  const env = createEnv(start);
+  await setSettings(env, { maxWinStreak: 3, maxDailyGames: 0, maxDailyMinutes: 0, cooldownHours: 3 });
+
+  let id = 0;
+  const game = async outcome => {
+    id += 1;
+    return env.send({ type: 'GAME_END', gameId: 'win' + String(id).padStart(5, '0'), outcome, username: 'Carol' });
+  };
+
+  let state = await game('win');
+  assert.deepEqual(state.streaks, { wins: 1, losses: 0 });
+  state = await game('win');
+  assert.deepEqual(state.streaks, { wins: 2, losses: 0 });
+  state = await game('draw');
+  assert.equal(state.locked, false);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 0 });
+  state = await game('win');
+  assert.deepEqual(state.streaks, { wins: 1, losses: 0 });
+  state = await game('win');
+  assert.equal(state.locked, false);
+  assert.deepEqual(state.streaks, { wins: 2, losses: 0 });
+  state = await game('win');
+
+  const until = start + 3 * 60 * 60 * 1000;
+  assertLocked(env, state, 'winStreak');
+  assert.deepEqual(state.streaks, { wins: 3, losses: 0 });
+  assert.equal(state.unlockAt, until);
+  assert.equal(state.usage.games, 6);
+
+  env.now = until;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  assert.deepEqual(state.streaks, { wins: 3, losses: 0 });
+
+  state = await game('win');
+  assertLocked(env, state, 'winStreak');
+  assert.equal(state.unlockAt, until + 3 * 60 * 60 * 1000);
+  assert.deepEqual(state.streaks, { wins: 4, losses: 0 });
+});
+
+test('daily games lock + cooldown together use max unlock time; daily time overrides all', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 22, 0, 0).getTime();
+  const env = createEnv(start);
+  await setSettings(env, { maxDailyGames: 2, maxLossStreak: 2, cooldownHours: 4 });
+
+  await env.send({ type: 'GAME_END', gameId: 'cccccccc', outcome: 'loss', username: 'Dan' });
+  let state = await env.send({ type: 'GAME_END', gameId: 'dddddddd', outcome: 'loss', username: 'Dan' });
+
+  const midnight = new Date(2026, 5, 16, 0, 0, 0).getTime();
+  const cooldownUntil = start + 4 * 60 * 60 * 1000; // 02:00 next day
+  assertLocked(env, state, 'dailyGames');
+  assert.deepEqual(state.reasons, [
+    { type: 'dailyGames', until: midnight },
+    { type: 'lossStreak', until: cooldownUntil },
+  ]);
+  assert.equal(state.unlockAt, cooldownUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+
+  // At midnight daily lock clears but cooldown keeps the site locked.
+  env.now = midnight;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'lossStreak');
+  assert.deepEqual(state.reasons, [{ type: 'lossStreak', until: cooldownUntil }]);
+  assert.equal(state.unlockAt, cooldownUntil);
+  assert.equal(env.alarms.get('justresign-unlock'), cooldownUntil);
+
+  env.now = cooldownUntil;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+
+  // Separate day: daily time lock has priority over a cooldown, unlock is the later of the two.
+  const env2Start = new Date(2026, 5, 17, 10, 0, 0).getTime();
+  const env2 = createEnv(env2Start);
+  t.after(restore);
+  await setSettings(env2, { maxDailyMinutes: 1, maxDailyGames: 10, maxWinStreak: 1, cooldownHours: 4 });
+  for (let i = 0; i < 30; i++) state = await env2.send({ type: 'TICK', ms: 2000, username: 'Dan' });
+  assertLocked(env2, state, 'dailyTime');
+  state = await env2.send({ type: 'GAME_END', gameId: 'eeeeeeee', outcome: 'win', username: 'Dan' });
+  assertLocked(env2, state, 'dailyTime');
+  assert.equal(state.reasons[0].type, 'dailyTime');
+  assert.equal(state.reasons[1].type, 'winStreak');
+  const nextMidnight2 = new Date(2026, 5, 18, 0, 0, 0).getTime();
+  assert.equal(state.unlockAt, nextMidnight2);
+  assert.equal(env2.alarms.get('justresign-unlock'), nextMidnight2);
+
+  env2.now = nextMidnight2;
+  env2.fireAlarm();
+  state = await env2.send({ type: 'GET_STATE' });
+  assertUnlocked(env2, state);
+});
+
+test('saving settings applies immediately, normalizes values, and can lock or unlock', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 12, 0, 0).getTime();
+  const env = createEnv(start);
+
+  await env.send({ type: 'GAME_END', gameId: 'ffffffff', outcome: 'draw', username: 'Eve' });
+  let state = await env.send({ type: 'GAME_END', gameId: 'gggggggg', outcome: 'draw', username: 'Eve' });
+  assert.equal(state.usage.games, 2);
+  assert.equal(state.locked, false);
+
+  // Drop games limit to 2 -> locks immediately.
+  state = await setSettings(env, { maxDailyGames: 2 });
+  assertLocked(env, state, 'dailyGames');
+
+  // Raising the limit above usage unlocks immediately and removes rules/alarm.
+  state = await setSettings(env, { maxDailyGames: 5, cooldownHours: 99, maxDailyMinutes: -5, maxWinStreak: 'abc' });
+  assertUnlocked(env, state);
+  assert.equal(state.settings.maxDailyGames, 5);
+  assert.equal(state.settings.cooldownHours, 6); // clamped to 6
+  assert.equal(state.settings.maxDailyMinutes, 0); // clamped to 0 = off
+  assert.equal(state.settings.maxWinStreak, 3); // invalid -> default
+  assert.equal(state.usage.games, 2);
+
+  // cooldown below 3 clamps to 3; lowering time limit below current usage locks with time priority.
+  await env.send({ type: 'TICK', ms: 2000, username: 'Eve' });
+  state = await setSettings(env, { cooldownHours: 1, maxDailyMinutes: 1, maxDailyGames: 0 });
+  // 2s < 1 min, still unlocked
+  assert.equal(state.locked, false);
+  assert.equal(state.settings.cooldownHours, 3);
+  for (let i = 0; i < 30; i++) state = await env.send({ type: 'TICK', ms: 2000, username: 'Eve' });
+  assertLocked(env, state, 'dailyTime');
+
+  // Turning the time limit off unlocks.
+  state = await setSettings(env, { maxDailyMinutes: 0, maxDailyGames: 0, maxWinStreak: 0, maxLossStreak: 0 });
+  assertUnlocked(env, state);
+  assert.equal(state.settings.maxWinStreak, 0);
+  assert.equal(state.settings.maxLossStreak, 0);
+
+  // Invalid game messages do nothing.
+  const before = await env.send({ type: 'GET_STATE' });
+  await env.send({ type: 'GAME_END', gameId: '../bad', outcome: 'win', username: 'Eve' });
+  await env.send({ type: 'GAME_END', gameId: 'hhhhhhhh', outcome: 'win', username: 'Eve' });
+  const after = await env.send({ type: 'GET_STATE' });
+  assert.equal(after.usage.games, before.usage.games + 1);
+  assert.deepEqual(after.streaks, { wins: 1, losses: 0 });
+});
+
+test('tab navigation guard redirects Lichess tabs while locked, ignores other tabs', async t => {
+  t.after(restore);
+  const env = createEnv(new Date(2026, 5, 15, 12, 0, 0).getTime());
+  await setSettings(env, { maxDailyGames: 1 });
+
+  env.tabs.push({ id: 9, url: 'https://lichess.org/tv' });
+  env.fireTabUpdated(9, 'https://lichess.org/tv');
+  // Flush queue.
+  let state = await env.send({ type: 'GET_STATE' });
+  assert.equal(state.locked, false);
+  assert.equal(env.tabs.find(x => x.id === 9).url, 'https://lichess.org/tv');
+
+  state = await env.send({ type: 'GAME_END', gameId: 'iiiiiiii', outcome: 'win', username: 'Fay' });
+  assertLocked(env, state, 'dailyGames');
+
+  // New/reused Lichess tab discovered while locked gets redirected by the onUpdated guard.
+  env.tabs.push({ id: 10, url: 'https://lichess.org/analysis' });
+  env.fireTabUpdated(10, 'https://lichess.org/analysis');
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(env.tabs.find(x => x.id === 10).url, BLOCKED_URL);
+  assert.equal(env.tabs.find(x => x.id === 3).url, 'https://example.com/');
+
+  // Non-Lichess navigations are ignored even while locked.
+  env.tabs.find(x => x.id === 3).url = 'https://example.com/other';
+  env.fireTabUpdated(3, 'https://example.com/other');
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(env.tabs.find(x => x.id === 3).url, 'https://example.com/other');
+});
+
+test('draws break losing streak and unknown messages are rejected', async t => {
+  t.after(restore);
+  const env = createEnv(new Date(2026, 5, 15, 12, 0, 0).getTime());
+  await setSettings(env, { maxLossStreak: 2 });
+
+  let state = await env.send({ type: 'GAME_END', gameId: 'jjjjjjjj', outcome: 'loss', username: 'Gus' });
+  state = await env.send({ type: 'GAME_END', gameId: 'kkkkkkkk', outcome: 'draw', username: 'Gus' });
+  state = await env.send({ type: 'GAME_END', gameId: 'llllllll', outcome: 'loss', username: 'Gus' });
+  assert.equal(state.locked, false);
+  assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
+  assert.equal(state.usage.games, 3);
+
+  assert.deepEqual(await env.send({ type: 'UNLOCK_NOW' }), { ok: false });
+  assert.deepEqual(await env.send(null), { ok: false });
+});

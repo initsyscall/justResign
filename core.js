@@ -1,0 +1,264 @@
+/* JustResign shared state logic. Classic script: works in Chrome SW, Firefox event page, popup, options, blocked page, Node tests. */
+(function (root) {
+  'use strict';
+
+  const MINUTE_MS = 60 * 1000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const MAX_TICK_MS = 3000;
+  const MAX_PROCESSED = 300;
+
+  const DEFAULTS = Object.freeze({
+    maxDailyMinutes: 60,
+    maxDailyGames: 10,
+    maxWinStreak: 3,
+    maxLossStreak: 2,
+    cooldownHours: 4,
+  });
+
+  const REASON_ORDER = ['dailyTime', 'dailyGames', 'winStreak', 'lossStreak'];
+  const REASON_LABELS = Object.freeze({
+    dailyTime: 'Daily time limit reached',
+    dailyGames: 'Daily game limit reached',
+    winStreak: 'Winning streak cooldown',
+    lossStreak: 'Losing streak cooldown',
+  });
+
+  function toInt(value, fallback, min, max) {
+    if (value === '' || value === null || value === undefined) return fallback;
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  }
+
+  function nonNegNumber(value, fallback) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  function nonNegInt(value, fallback) {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
+  function normalizeSettings(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    return {
+      maxDailyMinutes: toInt(r.maxDailyMinutes, DEFAULTS.maxDailyMinutes, 0, 1440),
+      maxDailyGames: toInt(r.maxDailyGames, DEFAULTS.maxDailyGames, 0, 500),
+      maxWinStreak: toInt(r.maxWinStreak, DEFAULTS.maxWinStreak, 0, 100),
+      maxLossStreak: toInt(r.maxLossStreak, DEFAULTS.maxLossStreak, 0, 100),
+      cooldownHours: toInt(r.cooldownHours, DEFAULTS.cooldownHours, 3, 6),
+    };
+  }
+
+  function dateKey(now) {
+    const d = new Date(now);
+    return (
+      d.getFullYear() +
+      '-' +
+      String(d.getMonth() + 1).padStart(2, '0') +
+      '-' +
+      String(d.getDate()).padStart(2, '0')
+    );
+  }
+
+  function nextMidnight(now) {
+    const d = new Date(now);
+    d.setHours(24, 0, 0, 0);
+    return d.getTime();
+  }
+
+  function sanitizeState(raw, now) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const usage = r.usage && typeof r.usage === 'object' ? r.usage : {};
+    const streaks = r.streaks && typeof r.streaks === 'object' ? r.streaks : {};
+    const cooldown = r.cooldown && typeof r.cooldown === 'object' ? r.cooldown : {};
+
+    const processed = {};
+    if (r.processed && typeof r.processed === 'object') {
+      for (const [id, ts] of Object.entries(r.processed)) {
+        const t = Number(ts);
+        if (/^[A-Za-z0-9_-]{1,32}$/.test(id) && Number.isFinite(t) && t > 0) processed[id] = t;
+      }
+    }
+
+    const until = nonNegNumber(cooldown.until, 0);
+    const reason = cooldown.reason === 'winStreak' || cooldown.reason === 'lossStreak' ? cooldown.reason : null;
+
+    return {
+      settings: normalizeSettings(r.settings),
+      usage: {
+        date: typeof usage.date === 'string' ? usage.date : dateKey(now),
+        timeMs: nonNegNumber(usage.timeMs, 0),
+        games: nonNegInt(usage.games, 0),
+      },
+      streaks: {
+        wins: nonNegInt(streaks.wins, 0),
+        losses: nonNegInt(streaks.losses, 0),
+      },
+      cooldown: {
+        until: reason ? until : 0,
+        reason: reason && until > 0 ? reason : null,
+      },
+      processed,
+      username: typeof r.username === 'string' ? r.username.slice(0, 64) : '',
+    };
+  }
+
+  // Resets daily counters and streaks at local midnight. Cooldown timestamps are absolute and survive midnight.
+  function rollover(state, now) {
+    let changed = false;
+    const key = dateKey(now);
+    if (!state.usage || state.usage.date !== key) {
+      state.usage = { date: key, timeMs: 0, games: 0 };
+      state.streaks = { wins: 0, losses: 0 };
+      changed = true;
+    }
+    if (state.cooldown && state.cooldown.until && state.cooldown.until <= now) {
+      state.cooldown = { until: 0, reason: null };
+      changed = true;
+    }
+    return changed;
+  }
+
+  function computeLock(state, now) {
+    const s = state.settings;
+    const reasons = [];
+    const midnight = nextMidnight(now);
+
+    if (s.maxDailyMinutes > 0 && state.usage.timeMs >= s.maxDailyMinutes * MINUTE_MS) {
+      reasons.push({ type: 'dailyTime', until: midnight });
+    }
+    if (s.maxDailyGames > 0 && state.usage.games >= s.maxDailyGames) {
+      reasons.push({ type: 'dailyGames', until: midnight });
+    }
+    if (state.cooldown.until > now) {
+      const type = state.cooldown.reason === 'winStreak' ? 'winStreak' : 'lossStreak';
+      reasons.push({ type, until: state.cooldown.until });
+    }
+
+    reasons.sort((a, b) => REASON_ORDER.indexOf(a.type) - REASON_ORDER.indexOf(b.type));
+    const locked = reasons.length > 0;
+
+    return {
+      locked,
+      reason: locked ? reasons[0].type : null,
+      unlockAt: locked ? Math.max.apply(null, reasons.map(r => r.until)) : 0,
+      reasons,
+      nextMidnight: midnight,
+    };
+  }
+
+  function addTime(state, ms) {
+    const n = Number(ms);
+    const add = Number.isFinite(n) && n > 0 ? Math.min(n, MAX_TICK_MS) : 0;
+    if (add > 0) state.usage.timeMs += add;
+    return add;
+  }
+
+  function pruneProcessed(processed) {
+    const entries = Object.entries(processed);
+    if (entries.length <= MAX_PROCESSED) return;
+    entries.sort((a, b) => b[1] - a[1]);
+    for (const [id] of entries.slice(MAX_PROCESSED)) delete processed[id];
+  }
+
+  // Deduped by Lichess game id. A draw breaks both streaks.
+  function applyGameEnd(state, msg, now) {
+    const gameId = msg && typeof msg.gameId === 'string' ? msg.gameId.trim() : '';
+    const outcome = msg && msg.outcome;
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(gameId) || !['win', 'loss', 'draw'].includes(outcome)) {
+      return { counted: false, triggered: null, outcome: null };
+    }
+    if (Object.prototype.hasOwnProperty.call(state.processed, gameId)) {
+      return { counted: false, triggered: null, outcome: null };
+    }
+
+    state.processed[gameId] = now;
+    pruneProcessed(state.processed);
+    state.usage.games += 1;
+
+    const s = state.settings;
+    let triggered = null;
+
+    if (outcome === 'win') {
+      state.streaks.wins += 1;
+      state.streaks.losses = 0;
+      if (s.maxWinStreak > 0 && state.streaks.wins >= s.maxWinStreak) triggered = 'winStreak';
+    } else if (outcome === 'loss') {
+      state.streaks.losses += 1;
+      state.streaks.wins = 0;
+      if (s.maxLossStreak > 0 && state.streaks.losses >= s.maxLossStreak) triggered = 'lossStreak';
+    } else {
+      state.streaks.wins = 0;
+      state.streaks.losses = 0;
+    }
+
+    if (triggered) {
+      const until = now + s.cooldownHours * HOUR_MS;
+      if (until > state.cooldown.until) state.cooldown = { until, reason: triggered };
+    }
+
+    return { counted: true, triggered, outcome };
+  }
+
+  function reasonLabel(type) {
+    return REASON_LABELS[type] || 'Locked';
+  }
+
+  function formatUsed(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    if (totalSec < 60) return totalSec + 's';
+    const totalMin = Math.floor(totalSec / 60);
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return h > 0 ? h + 'h ' + m + 'm' : m + 'm';
+  }
+
+  function formatLimitMinutes(minutes) {
+    const m = Math.max(0, Math.round(Number(minutes) || 0));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    return rest ? h + 'h ' + rest + 'm' : h + 'h';
+  }
+
+  function formatCountdown(ms) {
+    const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) return h + 'h ' + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
+    if (m > 0) return m + 'm ' + String(s).padStart(2, '0') + 's';
+    return s + 's';
+  }
+
+  function formatClock(ts) {
+    const d = new Date(ts);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  const Core = {
+    MINUTE_MS,
+    HOUR_MS,
+    MAX_TICK_MS,
+    DEFAULTS,
+    REASON_ORDER,
+    normalizeSettings,
+    dateKey,
+    nextMidnight,
+    sanitizeState,
+    rollover,
+    computeLock,
+    addTime,
+    applyGameEnd,
+    reasonLabel,
+    formatUsed,
+    formatLimitMinutes,
+    formatCountdown,
+    formatClock,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = Core;
+  else root.JustResignCore = Core;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JustResign</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="popup">
+    <main>
+      <header class="top">
+        <div class="brand">
+          <img src="icons/icon32.png" alt="" width="26" height="26" />
+          <h1>JustResign</h1>
+        </div>
+        <button id="open-settings" class="ghost" type="button">Settings</button>
+      </header>
+
+      <section id="status" class="card status" aria-live="polite">
+        <div class="status-head">
+          <span id="status-pill" class="pill">…</span>
+          <span id="status-time" class="status-time"></span>
+        </div>
+        <div id="status-reason" class="status-reason">Loading…</div>
+        <div id="status-note" class="status-note"></div>
+      </section>
+
+      <section class="card stats" aria-label="Today's usage">
+        <div class="stat">
+          <div class="row">
+            <span class="stat-label">Time on Lichess today</span>
+            <span id="time-value" class="stat-value">—</span>
+          </div>
+          <div class="bar"><span id="time-bar"></span></div>
+        </div>
+
+        <div class="stat">
+          <div class="row">
+            <span class="stat-label">Games today</span>
+            <span id="games-value" class="stat-value">—</span>
+          </div>
+          <div class="bar"><span id="games-bar"></span></div>
+        </div>
+
+        <div class="stat">
+          <div class="row">
+            <span class="stat-label">Current streak</span>
+            <span id="streak-value" class="stat-value">—</span>
+          </div>
+          <div id="streak-note" class="small muted"></div>
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span id="user">Username not detected yet</span>
+        <span id="foot-note"></span>
+      </footer>
+    </main>
+
+    <script src="core.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

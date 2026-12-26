@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Time to resign · JustResign</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="blocked-page">
+    <main id="card" class="card blocked-card" aria-live="polite">
+      <img class="hero-icon" src="icons/icon128.png" alt="" width="64" height="64" />
+      <h1>Time to resign.</h1>
+      <p id="reason" class="reason">Checking lock status…</p>
+      <p id="countdown" class="countdown">…</p>
+      <p id="note" class="note"></p>
+
+      <div id="unlocked" class="actions hidden">
+        <a class="btn btn-primary" href="https://lichess.org/">Continue to Lichess</a>
+      </div>
+
+      <div id="locked-actions" class="actions">
+        <button id="open-settings" class="ghost" type="button">Settings</button>
+      </div>
+    </main>
+
+    <script src="core.js"></script>
+    <script src="blocked.js"></script>
+  </body>
+</html>
