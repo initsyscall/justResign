@@ -121,7 +121,6 @@
         (extra.length ? ' · Also: ' + extra.join(', ') : '') +
         (state.username ? ' · @' + state.username : '');
       $('unlocked').classList.add('hidden');
-      $('locked-actions').classList.remove('hidden');
     } else {
       $('headline').textContent = 'You are free to play.';
       $('reason').textContent = 'Limits are still active.';
@@ -129,7 +128,6 @@
       $('countdown').textContent = 'Unlocked';
       $('note').textContent = state.username ? '@' + state.username : '';
       $('unlocked').classList.remove('hidden');
-      $('locked-actions').classList.add('hidden');
     }
 
     const statusKey = locked + '|' + state.reason + '|' + state.unlockAt;
@@ -165,10 +163,6 @@
     }
     render();
   }
-
-  $('open-settings').addEventListener('click', () => {
-    Promise.resolve(api.runtime.openOptionsPage()).catch(() => undefined);
-  });
 
   refresh();
   setInterval(loop, 250);
