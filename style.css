@@ -1,21 +1,55 @@
+/* themeInit v1.1.0 by initsyscall — nightSyscall (dark) / daySyscall (light) */
 :root {
   color-scheme: dark;
-  --bg: #0f141b;
-  --surface: #171f2a;
-  --surface-2: #1e2836;
-  --border: #2a3648;
-  --text: #e9eff7;
-  --muted: #8fa0b5;
-  --accent: #f2b33d;
-  --accent-ink: #1b1405;
-  --danger: #ff6b6b;
-  --danger-bg: #2a1719;
-  --danger-border: #5a2c30;
-  --ok: #5fd39a;
-  --ok-bg: #14261f;
-  --ok-border: #234a3a;
-  --track: #263245;
+  --bg: #161423;
+  --surface: #201d33;
+  --surface-2: #292443;
+  --border: #322d4a;
+  --border-strong: #6b6788;
+  --text: #e0def4;
+  --text-2: #b4b0cf;
+  --muted: #8f8ba8;
+  --accent: #a277ff;
+  --accent-ink: #161423;
+  --danger: #ff496f;
+  --danger-ink: #161423;
+  --danger-text: #f087bd;
+  --danger-bg: #2b1a2c;
+  --danger-border: #5b2d45;
+  --ok: #80ffea;
+  --ok-ink: #10201f;
+  --ok-bg: #172a2e;
+  --ok-border: #2b5858;
+  --track: #322d4a;
+  --num: #f6c177;
   --radius: 12px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #fcf0e0;
+    --surface: #f5e8d8;
+    --surface-2: #ecdcc7;
+    --border: #e0d0c0;
+    --border-strong: #918374;
+    --text: #201820;
+    --text-2: #504168;
+    --muted: #785a79;
+    --accent: #7d3cdd;
+    --accent-ink: #fcf0e0;
+    --danger: #c01c54;
+    --danger-ink: #fcf0e0;
+    --danger-text: #a14565;
+    --danger-bg: #fbe7e3;
+    --danger-border: #e2b6ab;
+    --ok: #00715f;
+    --ok-ink: #fcf0e0;
+    --ok-bg: #e3efe7;
+    --ok-border: #a9cdbf;
+    --track: #e0d0c0;
+    --num: #a14565;
+  }
 }
 
 * {
@@ -148,12 +182,12 @@ a {
 
 .status.locked .pill {
   background: var(--danger);
-  color: #240b0d;
+  color: var(--danger-ink);
 }
 
 .status.free .pill {
   background: var(--ok);
-  color: #062016;
+  color: var(--ok-ink);
 }
 
 .status-time {
@@ -168,7 +202,7 @@ a {
 }
 
 .status.locked .status-reason {
-  color: #ffd7d7;
+  color: var(--danger-text);
 }
 
 .status-note {
@@ -254,7 +288,7 @@ a {
 }
 
 .btn:hover {
-  border-color: #3b4b62;
+  border-color: var(--border-strong);
 }
 
 .btn-primary {
@@ -280,7 +314,7 @@ a {
 }
 
 .ghost:hover {
-  border-color: #3b4b62;
+  border-color: var(--border-strong);
   background: var(--surface-2);
 }
 
@@ -441,7 +475,7 @@ body.blocked-page {
   margin: 0;
   font-size: 16px;
   font-weight: 650;
-  color: #ffd7d7;
+  color: var(--danger-text);
 }
 
 .blocked-card .countdown {
