@@ -6,6 +6,8 @@ const Core = require('../core.js');
 const BACKGROUND = path.join(__dirname, '..', 'background.js');
 const BLOCKED_URL = 'chrome-extension://justresign-test/blocked.html';
 const realDateNow = Date.now;
+const realFetch = globalThis.fetch;
+const API_INTERVAL = 11 * 1000;
 
 function isLichessUrl(url) {
   try {
@@ -14,6 +16,30 @@ function isLichessUrl(url) {
   } catch (_) {
     return false;
   }
+}
+
+function apiGame(username, id, outcome, endedAt, overrides = {}) {
+  const uname = username.toLowerCase();
+  const color = outcome === 'win' ? 'white' : outcome === 'loss' ? 'black' : 'white';
+  const other = color === 'white' ? 'black' : 'white';
+  const players = {
+    [color]: { user: { id: uname, name: username } },
+    [other]: { user: { id: 'opponent', name: 'Opponent' } },
+  };
+  const game = {
+    id,
+    rated: true,
+    variant: 'standard',
+    speed: 'blitz',
+    perf: 'blitz',
+    createdAt: endedAt - 60000,
+    lastMoveAt: endedAt,
+    status: outcome === 'draw' ? 'draw' : 'resign',
+    players,
+  };
+  if (outcome === 'win') game.winner = color;
+  if (outcome === 'loss') game.winner = other;
+  return { ...game, ...overrides };
 }
 
 function createEnv(startNow) {
@@ -29,6 +55,9 @@ function createEnv(startNow) {
     ],
     listeners: { message: [], installed: [], startup: [], alarm: [], tabUpdated: [] },
     openedOptions: 0,
+    apiGames: [],
+    fetchCalls: [],
+    fetchMode: 'ok',
   };
 
   const api = {
@@ -77,13 +106,37 @@ function createEnv(startNow) {
   globalThis.browser = undefined;
   globalThis.JustResignCore = Core;
   Date.now = () => env.now;
+
+  env.flush = async () => {
+    for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve));
+  };
+
+  globalThis.fetch = async (url, opts = {}) => {
+    env.fetchCalls.push({ url: String(url), opts });
+    if (env.fetchMode === 'throw') throw new Error('network down');
+    if (env.fetchMode === '429') return { ok: false, status: 429, text: async () => '' };
+    if (env.fetchMode === '500') return { ok: false, status: 500, text: async () => '' };
+    return {
+      ok: true,
+      status: 200,
+      text: async () => env.apiGames.map(g => JSON.stringify(g)).join('\n'),
+    };
+  };
+
   require(BACKGROUND);
 
   env.store = store;
-  env.send = msg =>
-    new Promise(resolve => {
-      env.listeners.message[0](msg, {}, resolve);
+  env.send = async msg => {
+    let result;
+    await new Promise(resolve => {
+      env.listeners.message[0](msg, {}, r => {
+        result = r;
+        resolve();
+      });
     });
+    await env.flush();
+    return result;
+  };
   env.fireAlarm = (name = 'justresign-unlock') => {
     env.alarms.delete(name); // one-shot alarm removes itself when it fires
     env.listeners.alarm[0]({ name });
@@ -95,11 +148,25 @@ function createEnv(startNow) {
   env.advance = ms => {
     env.now += ms;
   };
+  env.addGame = (username, id, outcome, endedAt, overrides) => {
+    env.apiGames.push(apiGame(username, id, outcome, endedAt, overrides));
+  };
+  // Adds a finished game to the mock API response, then sends a TICK (which triggers an API sync).
+  env.play = async (username, id, outcome, endedAt) => {
+    const at = endedAt === undefined ? env.now : endedAt;
+    if (env.now < at) env.now = at;
+    env.addGame(username, id, outcome, at);
+    env.now += API_INTERVAL;
+    await env.send({ type: 'TICK', ms: 0, username });
+    await env.flush();
+    return env.send({ type: 'GET_STATE' });
+  };
   return env;
 }
 
 function restore() {
   Date.now = realDateNow;
+  globalThis.fetch = realFetch;
   delete globalThis.chrome;
   delete globalThis.browser;
   delete globalThis.JustResignCore;
@@ -148,6 +215,7 @@ test('defaults, username, active time accumulation and daily time lock', async t
   assert.equal(state.username, '');
   assert.equal(state.usage.timeMs, 0);
   assert.equal(state.usage.date, '2026-06-15');
+  assert.equal(env.fetchCalls.length, 0);
 
   state = await env.send({ type: 'TICK', ms: 2000, username: 'Alice' });
   assert.equal(state.username, 'Alice');
@@ -194,17 +262,18 @@ test('two losses trigger cooldown that survives midnight and unlocks at its abso
   let state = await env.send({ type: 'TICK', ms: 2000, username: 'Bob' });
   assert.equal(state.usage.timeMs, 2000);
 
-  state = await env.send({ type: 'GAME_END', gameId: 'aaaaaaaa', outcome: 'loss', username: 'Bob' });
+  state = await env.play('Bob', 'aaaaaaaa', 'loss', start);
   assert.equal(state.locked, false);
   assert.equal(state.usage.games, 1);
   assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
 
-  // Duplicate result from a reload/race is ignored.
-  state = await env.send({ type: 'GAME_END', gameId: 'aaaaaaaa', outcome: 'loss', username: 'Bob' });
+  // Same game returned again by a later API sync is deduped by game id.
+  env.now += API_INTERVAL;
+  state = await env.send({ type: 'TICK', ms: 0, username: 'Bob' });
   assert.equal(state.usage.games, 1);
   assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
 
-  state = await env.send({ type: 'GAME_END', gameId: 'bbbbbbbb', outcome: 'loss', username: 'Bob' });
+  state = await env.play('Bob', 'bbbbbbbb', 'loss', start);
   const cooldownUntil = start + 4 * 60 * 60 * 1000;
   assertLocked(env, state, 'lossStreak');
   assert.equal(state.usage.games, 2);
@@ -250,9 +319,9 @@ test('winning streak cooldown, draw breaks streak, cooldown re-triggers on next 
   await setSettings(env, { maxWinStreak: 3, maxDailyGames: 0, maxDailyMinutes: 0, cooldownHours: 3 });
 
   let id = 0;
-  const game = async outcome => {
+  const game = outcome => {
     id += 1;
-    return env.send({ type: 'GAME_END', gameId: 'win' + String(id).padStart(5, '0'), outcome, username: 'Carol' });
+    return env.play('Carol', 'win' + String(id).padStart(5, '0'), outcome, start);
   };
 
   let state = await game('win');
@@ -281,7 +350,7 @@ test('winning streak cooldown, draw breaks streak, cooldown re-triggers on next 
   assertUnlocked(env, state);
   assert.deepEqual(state.streaks, { wins: 3, losses: 0 });
 
-  state = await game('win');
+  state = await env.play('Carol', 'win00007', 'win', until);
   assertLocked(env, state, 'winStreak');
   assert.equal(state.unlockAt, until + 3 * 60 * 60 * 1000);
   assert.deepEqual(state.streaks, { wins: 4, losses: 0 });
@@ -293,8 +362,8 @@ test('daily games lock + cooldown together use max unlock time; daily time overr
   const env = createEnv(start);
   await setSettings(env, { maxDailyGames: 2, maxLossStreak: 2, cooldownHours: 4 });
 
-  await env.send({ type: 'GAME_END', gameId: 'cccccccc', outcome: 'loss', username: 'Dan' });
-  let state = await env.send({ type: 'GAME_END', gameId: 'dddddddd', outcome: 'loss', username: 'Dan' });
+  await env.play('Dan', 'cccccccc', 'loss', start);
+  let state = await env.play('Dan', 'dddddddd', 'loss', start);
 
   const midnight = new Date(2026, 5, 16, 0, 0, 0).getTime();
   const cooldownUntil = start + 4 * 60 * 60 * 1000; // 02:00 next day
@@ -341,7 +410,7 @@ test('daily games lock + cooldown together use max unlock time; daily time overr
   await setSettings(env2, { maxDailyMinutes: 1, maxDailyGames: 10, maxWinStreak: 1, cooldownHours: 4 });
   for (let i = 0; i < 30; i++) state = await env2.send({ type: 'TICK', ms: 2000, username: 'Dan' });
   assertLocked(env2, state, 'dailyTime');
-  state = await env2.send({ type: 'GAME_END', gameId: 'eeeeeeee', outcome: 'win', username: 'Dan' });
+  state = await env2.play('Dan', 'eeeeeeee', 'win');
   assertLocked(env2, state, 'dailyTime');
   assert.equal(state.reasons[0].type, 'dailyTime');
   assert.equal(state.reasons[1].type, 'winStreak');
@@ -361,11 +430,11 @@ test('game limit is a rolling 24h window: staggered games age out oldest-first a
   const env = createEnv(start);
   await setSettings(env, { maxDailyMinutes: 0, maxDailyGames: 0, maxWinStreak: 0, maxLossStreak: 0 });
 
-  await env.send({ type: 'GAME_END', gameId: 'm1111111', outcome: 'win', username: 'Hal' });
+  await env.play('Hal', 'm1111111', 'win', start);
   env.now = start + Core.HOUR_MS;
-  await env.send({ type: 'GAME_END', gameId: 'm2222222', outcome: 'loss', username: 'Hal' });
+  await env.play('Hal', 'm2222222', 'loss', start + Core.HOUR_MS);
   env.now = start + 2 * Core.HOUR_MS;
-  let state = await env.send({ type: 'GAME_END', gameId: 'm3333333', outcome: 'draw', username: 'Hal' });
+  let state = await env.play('Hal', 'm3333333', 'draw', start + 2 * Core.HOUR_MS);
   assert.equal(state.usage.games, 3);
   assert.equal(state.locked, false);
 
@@ -416,8 +485,8 @@ test('saving settings applies immediately, normalizes values, and can lock or un
   const start = new Date(2026, 5, 15, 12, 0, 0).getTime();
   const env = createEnv(start);
 
-  await env.send({ type: 'GAME_END', gameId: 'ffffffff', outcome: 'draw', username: 'Eve' });
-  let state = await env.send({ type: 'GAME_END', gameId: 'gggggggg', outcome: 'draw', username: 'Eve' });
+  await env.play('Eve', 'ffffffff', 'draw', start);
+  let state = await env.play('Eve', 'gggggggg', 'draw', start);
   assert.equal(state.usage.games, 2);
   assert.equal(state.locked, false);
 
@@ -448,14 +517,6 @@ test('saving settings applies immediately, normalizes values, and can lock or un
   assertUnlocked(env, state);
   assert.equal(state.settings.maxWinStreak, 0);
   assert.equal(state.settings.maxLossStreak, 0);
-
-  // Invalid game messages do nothing.
-  const before = await env.send({ type: 'GET_STATE' });
-  await env.send({ type: 'GAME_END', gameId: '../bad', outcome: 'win', username: 'Eve' });
-  await env.send({ type: 'GAME_END', gameId: 'hhhhhhhh', outcome: 'win', username: 'Eve' });
-  const after = await env.send({ type: 'GET_STATE' });
-  assert.equal(after.usage.games, before.usage.games + 1);
-  assert.deepEqual(after.streaks, { wins: 1, losses: 0 });
 });
 
 test('tab navigation guard redirects Lichess tabs while locked, ignores other tabs', async t => {
@@ -470,7 +531,7 @@ test('tab navigation guard redirects Lichess tabs while locked, ignores other ta
   assert.equal(state.locked, false);
   assert.equal(env.tabs.find(x => x.id === 9).url, 'https://lichess.org/tv');
 
-  state = await env.send({ type: 'GAME_END', gameId: 'iiiiiiii', outcome: 'win', username: 'Fay' });
+  state = await env.play('Fay', 'iiiiiiii', 'win');
   assertLocked(env, state, 'dailyGames');
 
   // New/reused Lichess tab discovered while locked gets redirected by the onUpdated guard.
@@ -489,16 +550,68 @@ test('tab navigation guard redirects Lichess tabs while locked, ignores other ta
 
 test('draws break losing streak and unknown messages are rejected', async t => {
   t.after(restore);
-  const env = createEnv(new Date(2026, 5, 15, 12, 0, 0).getTime());
+  const start = new Date(2026, 5, 15, 12, 0, 0).getTime();
+  const env = createEnv(start);
   await setSettings(env, { maxLossStreak: 2 });
 
-  let state = await env.send({ type: 'GAME_END', gameId: 'jjjjjjjj', outcome: 'loss', username: 'Gus' });
-  state = await env.send({ type: 'GAME_END', gameId: 'kkkkkkkk', outcome: 'draw', username: 'Gus' });
-  state = await env.send({ type: 'GAME_END', gameId: 'llllllll', outcome: 'loss', username: 'Gus' });
+  let state = await env.play('Gus', 'jjjjjjjj', 'loss', start);
+  state = await env.play('Gus', 'kkkkkkkk', 'draw', start);
+  state = await env.play('Gus', 'llllllll', 'loss', start);
   assert.equal(state.locked, false);
   assert.deepEqual(state.streaks, { wins: 0, losses: 1 });
   assert.equal(state.usage.games, 3);
 
+  assert.deepEqual(await env.send({ type: 'GAME_END', gameId: 'mmmmmmmm', outcome: 'win' }), { ok: false });
   assert.deepEqual(await env.send({ type: 'UNLOCK_NOW' }), { ok: false });
   assert.deepEqual(await env.send(null), { ok: false });
+});
+
+test('Lichess API polling: request shape, unrated games, 429 backoff and recovery', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 12, 0, 0).getTime();
+  const env = createEnv(start);
+
+  let state = await env.send({ type: 'TICK', ms: 2000, username: 'Alice' });
+  assert.equal(env.fetchCalls.length, 1);
+  const call = env.fetchCalls[0];
+  assert.match(call.url, /^https:\/\/lichess\.org\/api\/games\/user\/Alice\?/);
+  assert.match(call.url, /[?&]since=\d+/);
+  assert.match(call.url, /[?&]max=100/);
+  assert.match(call.url, /finished=true/);
+  assert.match(call.url, /moves=false/);
+  assert.match(call.url, /tags=false/);
+  assert.equal(call.opts.headers.Accept, 'application/x-ndjson');
+  assert.equal(state.locked, false);
+  assert.equal(state.usage.games, 0);
+
+  // Unrated (casual) games are included; aborted games are ignored.
+  env.addGame('Alice', 'unrated1', 'win', env.now, { rated: false });
+  env.addGame('Alice', 'aborted1', 'loss', env.now, { status: 'aborted' });
+  env.now += API_INTERVAL;
+  await env.send({ type: 'TICK', ms: 0, username: 'Alice' });
+  await env.flush();
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(state.usage.games, 1);
+  assert.deepEqual(state.streaks, { wins: 1, losses: 0 });
+
+  // Rate limit: fetch is skipped during backoff, error recorded, retry succeeds later.
+  env.fetchMode = '429';
+  env.now += API_INTERVAL;
+  await env.send({ type: 'TICK', ms: 0, username: 'Alice' });
+  let stored = env.store.justresign_state;
+  assert.equal(stored.api.error, 'Lichess API rate limited');
+  assert.ok(stored.api.retryAt >= env.now + 50 * 1000);
+
+  env.fetchMode = 'ok';
+  const callsBefore = env.fetchCalls.length;
+  env.now += API_INTERVAL;
+  await env.send({ type: 'TICK', ms: 0, username: 'Alice' });
+  assert.equal(env.fetchCalls.length, callsBefore, 'no fetch during 429 backoff');
+
+  env.now += 60 * 1000;
+  await env.send({ type: 'GET_STATE' });
+  assert.equal(env.fetchCalls.length, callsBefore + 1);
+  stored = env.store.justresign_state;
+  assert.equal(stored.api.error, '');
+  assert.equal(stored.api.retryAt, 0);
 });

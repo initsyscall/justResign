@@ -1,4 +1,4 @@
-/* JustResign background: state mutations, DNR locking, alarms, tab redirects. */
+/* JustResign background: state mutations, Lichess API game sync, DNR locking, alarms, tab redirects. */
 if (typeof importScripts === 'function') importScripts('core.js');
 
 const api = globalThis.browser || globalThis.chrome;
@@ -9,6 +9,14 @@ const ALARM = 'justresign-unlock';
 const RULE_IDS = [1, 2];
 const BLOCKED_URL = api.runtime.getURL('blocked.html');
 const LICHESS_TAB_PATTERNS = ['https://lichess.org/*', 'https://*.lichess.org/*'];
+const API_BASE = 'https://lichess.org/api/games/user/';
+const API_MIN_INTERVAL_MS = 10 * 1000;
+const API_RATE_LIMIT_MS = 60 * 1000;
+const API_ERROR_RETRY_MS = 20 * 1000;
+const API_TIMEOUT_MS = 15 * 1000;
+const API_MAX_GAMES = 100;
+// API `since` filters by createdAt; pad so games started before the 24h window but finished inside it are included.
+const API_LOOKBACK_PAD_MS = 6 * 60 * 60 * 1000;
 
 const RULES = [
   {
@@ -44,6 +52,8 @@ const RULES = [
 let ruleState = null;
 let lockState = null;
 let alarmAt = null;
+let apiInFlight = false;
+let apiNextAt = 0;
 
 let chain = Promise.resolve();
 function enqueue(task) {
@@ -136,10 +146,108 @@ async function syncLock(state, now, forceRedirect) {
   return lock;
 }
 
+function parseNdjson(text) {
+  const games = [];
+  const lines = String(text || '').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string') games.push(parsed);
+  }
+  return games;
+}
+
+async function fetchApiGames(username, now) {
+  const since = Math.max(1356998400070, now - Core.DAY_MS - API_LOOKBACK_PAD_MS);
+  const url =
+    API_BASE +
+    encodeURIComponent(username) +
+    '?since=' +
+    since +
+    '&max=' +
+    API_MAX_GAMES +
+    '&finished=true&moves=false&tags=false&sort=dateDesc';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/x-ndjson' },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (res.status === 429) {
+      const err = new Error('Lichess API rate limited');
+      err.rateLimited = true;
+      throw err;
+    }
+    if (!res.ok) throw new Error('Lichess API HTTP ' + res.status);
+    const text = await res.text();
+    try {
+      return parseNdjson(text);
+    } catch (_) {
+      throw new Error('Lichess API returned invalid JSON');
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Fetches the last 24h of finished games for the logged-in user from the public Lichess API.
+// Network work happens outside the state queue; results are applied inside it.
+function syncGames(username, now) {
+  const name = typeof username === 'string' ? username.trim().slice(0, 64) : '';
+  if (!name || apiInFlight) return;
+  if (now < apiNextAt) return;
+
+  apiInFlight = true;
+  apiNextAt = now + API_MIN_INTERVAL_MS;
+  const startedAt = now;
+
+  fetchApiGames(name, now)
+    .then(rawGames =>
+      enqueue(async () => {
+        const t = Date.now();
+        const state = await loadState();
+        let dirty = Core.rollover(state, t);
+        if (state.username !== name) {
+          state.username = name;
+          dirty = true;
+        }
+        const result = Core.applyApiGames(state, rawGames, name, t);
+        if (result.changed) dirty = true;
+        state.api = { at: t, retryAt: 0, error: '' };
+        dirty = true;
+        const lock = await syncLock(state, t, result.changed);
+        if (dirty) await saveState(state);
+        return lock;
+      }),
+    )
+    .catch(error =>
+      enqueue(async () => {
+        const t = Date.now();
+        const state = await loadState();
+        Core.rollover(state, t);
+        const rateLimited = !!(error && error.rateLimited);
+        apiNextAt = startedAt + (rateLimited ? API_RATE_LIMIT_MS : API_ERROR_RETRY_MS);
+        state.api = {
+          at: state.api.at,
+          retryAt: apiNextAt,
+          error: String((error && error.message) || error).slice(0, 120),
+        };
+        await syncLock(state, t, false);
+        await saveState(state);
+      }).catch(inner => console.error('JustResign:', inner)),
+    )
+    .finally(() => {
+      apiInFlight = false;
+    });
+}
+
 async function handleMessage(msg) {
   if (!msg || typeof msg !== 'object') return { ok: false };
   const type = msg.type;
-  if (type !== 'TICK' && type !== 'GAME_END' && type !== 'SAVE_SETTINGS' && type !== 'GET_STATE') {
+  if (type !== 'TICK' && type !== 'SAVE_SETTINGS' && type !== 'GET_STATE') {
     return { ok: false };
   }
 
@@ -156,9 +264,6 @@ async function handleMessage(msg) {
 
     if (type === 'TICK') {
       if (Core.addTime(state, msg.ms) > 0) dirty = true;
-    } else if (type === 'GAME_END') {
-      const result = Core.applyGameEnd(state, msg, now);
-      if (result.counted) dirty = true;
     } else if (type === 'SAVE_SETTINGS') {
       const next = Core.normalizeSettings(msg.settings);
       if (JSON.stringify(next) !== JSON.stringify(state.settings)) {
@@ -169,19 +274,22 @@ async function handleMessage(msg) {
 
     const lock = await syncLock(state, now, false);
     if (dirty) await saveState(state);
+    if ((type === 'TICK' || type === 'GET_STATE') && state.username) syncGames(state.username, now);
     return snapshot(state, lock, now);
   });
 }
 
 async function reconcile() {
-  return enqueue(async () => {
+  const result = await enqueue(async () => {
     const now = Date.now();
     const state = await loadState();
     const dirty = Core.rollover(state, now);
     const lock = await syncLock(state, now, false);
     if (dirty) await saveState(state);
+    if (state.username) syncGames(state.username, now);
     return lock;
   });
+  return result;
 }
 
 api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -224,5 +332,6 @@ api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     if (dirty) await saveState(state);
     if (lock.locked) await syncLock(state, now, true);
     else await syncLock(state, now, false);
+    if (state.username) syncGames(state.username, now);
   }).catch(error => console.error('JustResign:', error));
 });

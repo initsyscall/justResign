@@ -6,7 +6,7 @@
   const HOUR_MS = 60 * MINUTE_MS;
   const DAY_MS = 24 * HOUR_MS;
   const MAX_TICK_MS = 3000;
-  const MAX_PROCESSED = 300;
+  const MAX_PROCESSED = 500;
   const MAX_GAME_TIMES = 1000;
 
   const DEFAULTS = Object.freeze({
@@ -97,6 +97,7 @@
 
     const until = nonNegNumber(cooldown.until, 0);
     const reason = cooldown.reason === 'winStreak' || cooldown.reason === 'lossStreak' ? cooldown.reason : null;
+    const apiState = r.api && typeof r.api === 'object' ? r.api : {};
 
     let gameTimes = [];
     let games = 0;
@@ -131,6 +132,11 @@
         reason: reason && until > 0 ? reason : null,
       },
       processed,
+      api: {
+        at: nonNegNumber(apiState.at, 0),
+        retryAt: nonNegNumber(apiState.retryAt, 0),
+        error: typeof apiState.error === 'string' ? apiState.error.slice(0, 120) : '',
+      },
       username: typeof r.username === 'string' ? r.username.slice(0, 64) : '',
     };
   }
@@ -210,28 +216,47 @@
     for (const [id] of entries.slice(MAX_PROCESSED)) delete processed[id];
   }
 
-  // Deduped by Lichess game id. A draw breaks both streaks.
-  function applyGameEnd(state, msg, now) {
-    const gameId = msg && typeof msg.gameId === 'string' ? msg.gameId.trim() : '';
-    const outcome = msg && msg.outcome;
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(gameId) || !['win', 'loss', 'draw'].includes(outcome)) {
-      return { counted: false, triggered: null, outcome: null };
-    }
-    if (Object.prototype.hasOwnProperty.call(state.processed, gameId)) {
-      return { counted: false, triggered: null, outcome: null };
-    }
+  // Normalizes Lichess /api/games/user/{username} NDJSON objects into finished games in the last 24h.
+  // Counts all rated and unrated games; aborted/no-start games are ignored.
+  function parseApiGames(rawGames, username, now) {
+    const uname = String(username || '').toLowerCase();
+    const cutoff = now - DAY_MS;
+    const seen = new Set();
+    const games = [];
+    if (!uname || !Array.isArray(rawGames)) return games;
 
-    state.processed[gameId] = now;
-    pruneProcessed(state.processed);
-    const times = gameTimesInWindow(state.usage.gameTimes || [], now);
-    times.push(now);
-    times.sort((a, b) => a - b);
-    state.usage.gameTimes = times.slice(-MAX_GAME_TIMES);
-    state.usage.games = state.usage.gameTimes.length;
+    for (const g of rawGames) {
+      if (!g || typeof g.id !== 'string' || seen.has(g.id)) continue;
+      if (g.status === 'aborted' || g.status === 'noStart') continue;
+      const players = g.players && typeof g.players === 'object' ? g.players : {};
+      let color = null;
+      for (const c of ['white', 'black']) {
+        const u = players[c] && players[c].user;
+        if (!u) continue;
+        const id = typeof u.id === 'string' ? u.id.toLowerCase() : '';
+        const name = typeof u.name === 'string' ? u.name.toLowerCase() : '';
+        if (id === uname || name === uname) {
+          color = c;
+          break;
+        }
+      }
+      if (!color) continue;
 
+      const endedAt = Number(g.lastMoveAt) || Number(g.createdAt) || 0;
+      if (!Number.isFinite(endedAt) || endedAt <= cutoff) continue;
+      seen.add(g.id);
+
+      let outcome = 'draw';
+      if (g.winner === 'white' || g.winner === 'black') outcome = g.winner === color ? 'win' : 'loss';
+      games.push({ id: g.id, endedAt: Math.min(endedAt, now), outcome });
+    }
+    games.sort((a, b) => a.endedAt - b.endedAt || a.id.localeCompare(b.id));
+    return games;
+  }
+
+  function applyOutcome(state, outcome, at, now) {
     const s = state.settings;
     let triggered = null;
-
     if (outcome === 'win') {
       state.streaks.wins += 1;
       state.streaks.losses = 0;
@@ -244,13 +269,37 @@
       state.streaks.wins = 0;
       state.streaks.losses = 0;
     }
-
     if (triggered) {
-      const until = now + s.cooldownHours * HOUR_MS;
-      if (until > state.cooldown.until) state.cooldown = { until, reason: triggered };
+      const until = at + s.cooldownHours * HOUR_MS;
+      if (until > now && until > state.cooldown.until) state.cooldown = { until, reason: triggered };
+    }
+  }
+
+  // Replaces the rolling 24h game timeline from the API response and applies newly seen outcomes once.
+  function applyApiGames(state, rawGames, username, now) {
+    const games = parseApiGames(rawGames, username, now);
+    const times = games.map(g => g.endedAt);
+    const oldTimes = Array.isArray(state.usage.gameTimes) ? state.usage.gameTimes : [];
+    let changed = false;
+    if (times.length !== oldTimes.length || times.some((t, i) => t !== oldTimes[i])) {
+      state.usage.gameTimes = times;
+      changed = true;
+    }
+    if (state.usage.games !== games.length) {
+      state.usage.games = games.length;
+      changed = true;
     }
 
-    return { counted: true, triggered, outcome };
+    const todayStart = dayStart(now);
+    for (const g of games) {
+      if (Object.prototype.hasOwnProperty.call(state.processed, g.id)) continue;
+      state.processed[g.id] = g.endedAt;
+      changed = true;
+      // Streaks reset at local midnight; only today's games update the current streak/cooldown.
+      if (g.endedAt >= todayStart) applyOutcome(state, g.outcome, g.endedAt, now);
+    }
+    if (changed) pruneProcessed(state.processed);
+    return { changed, count: games.length, games };
   }
 
   function reasonLabel(type) {
@@ -303,7 +352,8 @@
     rollover,
     computeLock,
     addTime,
-    applyGameEnd,
+    parseApiGames,
+    applyApiGames,
     reasonLabel,
     formatUsed,
     formatLimitMinutes,
