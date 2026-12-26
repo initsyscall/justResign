@@ -3,11 +3,21 @@
   "name": "JustResign",
   "version": "1.0.0",
   "description": "Stop Lichess tilt binges. Daily time and game limits plus win/loss streak cooldowns, enforced with network-level blocking.",
-  "permissions": ["storage", "alarms", "declarativeNetRequest"],
-  "host_permissions": ["https://lichess.org/*", "https://*.lichess.org/*"],
+  "permissions": [
+    "storage",
+    "alarms",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "https://lichess.org/*",
+    "https://*.lichess.org/*"
+  ],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["core.js", "background.js"]
+    "scripts": [
+      "core.js",
+      "background.js"
+    ]
   },
   "action": {
     "default_title": "JustResign",
@@ -31,15 +41,24 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://lichess.org/*", "https://*.lichess.org/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://lichess.org/*",
+        "https://*.lichess.org/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     }
   ],
   "web_accessible_resources": [
     {
-      "resources": ["blocked.html"],
-      "matches": ["<all_urls>"]
+      "resources": [
+        "blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ],
   "browser_specific_settings": {
@@ -47,7 +66,9 @@
       "id": "justresign@local",
       "strict_min_version": "115.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     }
   }
