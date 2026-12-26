@@ -2,6 +2,17 @@
 
 Stop Lichess tilt binges. Daily time and game limits plus win/loss streak cooldowns, enforced with network-level blocking.
 
+## Screenshots
+
+![Streak blocked (dark)](./screenshots/blocked-streak-dark.png)
+
+![Blocked page (light)](./screenshots/blocked-daily-time-light.png)
+
+
+| Open | Locked |
+| :---:| :---: |
+| ![Popup (dark)](./screenshots/popup-open-dark.png) | ![Popup locked (light)](./screenshots/popup-locked-light.png) |
+
 ## Triggers (defaults)
 
 | Trigger | Default | Off | Lock duration |
@@ -49,3 +60,4 @@ Both browsers use the same `manifest.json`.
 ```
 node --test tests/
 ```
+
