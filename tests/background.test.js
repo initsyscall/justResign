@@ -179,7 +179,11 @@ const SETTINGS = {
   maxWinStreak: 3,
   maxLossStreak: 2,
   cooldownHours: 4,
+  blockWindowStart: 0,
+  blockWindowEnd: 0,
 };
+
+const DEFAULT_SETTINGS = { ...SETTINGS, blockWindowEnd: 5 * 60 };
 
 async function setSettings(env, overrides) {
   const res = await env.send({ type: 'SAVE_SETTINGS', settings: { ...SETTINGS, ...overrides } });
@@ -202,7 +206,9 @@ function assertUnlocked(env, res) {
   assert.equal(res.reason, null);
   assert.equal(res.unlockAt, 0);
   assert.equal(env.rules.length, 0, 'expected no DNR rules');
-  assert.equal(env.alarms.size, 0, 'expected no alarm');
+  if (res.settings && res.settings.blockWindowStart === res.settings.blockWindowEnd) {
+    assert.equal(env.alarms.size, 0, 'expected no alarm');
+  }
 }
 
 test('defaults, username, active time accumulation and daily time lock', async t => {
@@ -211,7 +217,8 @@ test('defaults, username, active time accumulation and daily time lock', async t
 
   let state = await env.send({ type: 'GET_STATE' });
   assertUnlocked(env, state);
-  assert.deepEqual(state.settings, SETTINGS);
+  assert.deepEqual(state.settings, DEFAULT_SETTINGS);
+  assert.equal(env.alarms.get('justresign-unlock'), new Date(2026, 5, 16, 0, 0, 0).getTime());
   assert.equal(state.username, '');
   assert.equal(state.usage.timeMs, 0);
   assert.equal(state.usage.date, '2026-06-15');
@@ -258,6 +265,7 @@ test('two losses trigger cooldown that survives midnight and unlocks at its abso
   t.after(restore);
   const start = new Date(2026, 5, 15, 23, 50, 0).getTime();
   const env = createEnv(start);
+  await setSettings(env, {});
 
   let state = await env.send({ type: 'TICK', ms: 2000, username: 'Bob' });
   assert.equal(state.usage.timeMs, 2000);
@@ -478,6 +486,64 @@ test('legacy per-day game counter migrates to rolling 24h timestamps', () => {
   assert.equal(state.usage.games, 4);
   assert.equal(state.usage.timeMs, 5000);
   assert.equal(Core.rollover(state, now), false);
+});
+
+test('blocked time window locks across midnight, wraps past midnight, and schedules start/end alarms', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 23, 58, 0).getTime();
+  const env = createEnv(start);
+
+  // Default 00:00-05:00: before midnight unlocked, alarm set for midnight window start.
+  let state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  const midnight = new Date(2026, 5, 16, 0, 0, 0).getTime();
+  const five = new Date(2026, 5, 16, 5, 0, 0).getTime();
+  assert.equal(env.alarms.get('justresign-unlock'), midnight);
+
+  env.now = midnight;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'blockWindow');
+  assert.deepEqual(state.reasons, [{ type: 'blockWindow', until: five }]);
+  assert.equal(state.unlockAt, five);
+  assert.equal(env.alarms.get('justresign-unlock'), five);
+
+  env.now = five;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+  const nextMidnight = new Date(2026, 5, 17, 0, 0, 0).getTime();
+  assert.equal(env.alarms.get('justresign-unlock'), nextMidnight);
+
+  // Wrap-around window 23:00-01:30: locks at 23:00 and unlocks at 01:30 next day.
+  env.now = new Date(2026, 5, 16, 12, 0, 0).getTime();
+  state = await setSettings(env, { blockWindowStart: 23 * 60, blockWindowEnd: 90 });
+  assert.equal(state.locked, false);
+  const wrapStart = new Date(2026, 5, 16, 23, 0, 0).getTime();
+  const wrapEnd = new Date(2026, 5, 17, 1, 30, 0).getTime();
+  assert.equal(env.alarms.get('justresign-unlock'), wrapStart);
+
+  env.now = wrapStart;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'blockWindow');
+  assert.equal(state.unlockAt, wrapEnd);
+  assert.equal(env.alarms.get('justresign-unlock'), wrapEnd);
+
+  // Still inside after midnight; window end is the same absolute time.
+  env.now = new Date(2026, 5, 17, 0, 30, 0).getTime();
+  state = await env.send({ type: 'GET_STATE' });
+  assertLocked(env, state, 'blockWindow');
+  assert.equal(state.unlockAt, wrapEnd);
+
+  env.now = wrapEnd;
+  env.fireAlarm();
+  state = await env.send({ type: 'GET_STATE' });
+  assertUnlocked(env, state);
+
+  // Start equal to end disables the window and clears any pending start alarm.
+  state = await setSettings(env, { blockWindowStart: 0, blockWindowEnd: 0 });
+  assertUnlocked(env, state);
 });
 
 test('saving settings applies immediately, normalizes values, and can lock or unlock', async t => {

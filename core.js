@@ -15,14 +15,17 @@
     maxWinStreak: 3,
     maxLossStreak: 2,
     cooldownHours: 4,
+    blockWindowStart: 0,
+    blockWindowEnd: 5 * 60,
   });
 
-  const REASON_ORDER = ['dailyTime', 'dailyGames', 'winStreak', 'lossStreak'];
+  const REASON_ORDER = ['dailyTime', 'dailyGames', 'winStreak', 'lossStreak', 'blockWindow'];
   const REASON_LABELS = Object.freeze({
     dailyTime: 'Daily time limit reached',
     dailyGames: '24-hour game limit reached',
     winStreak: 'Winning streak cooldown',
     lossStreak: 'Losing streak cooldown',
+    blockWindow: 'Blocked time window',
   });
 
   function toInt(value, fallback, min, max) {
@@ -50,6 +53,8 @@
       maxWinStreak: toInt(r.maxWinStreak, DEFAULTS.maxWinStreak, 0, 100),
       maxLossStreak: toInt(r.maxLossStreak, DEFAULTS.maxLossStreak, 0, 100),
       cooldownHours: toInt(r.cooldownHours, DEFAULTS.cooldownHours, 3, 6),
+      blockWindowStart: toInt(r.blockWindowStart, DEFAULTS.blockWindowStart, 0, 1439),
+      blockWindowEnd: toInt(r.blockWindowEnd, DEFAULTS.blockWindowEnd, 0, 1439),
     };
   }
 
@@ -74,6 +79,40 @@
     const d = new Date(now);
     d.setHours(0, 0, 0, 0);
     return d.getTime();
+  }
+
+  function localAtMinutes(now, minutes, dayOffset) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + dayOffset);
+    d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+    return d.getTime();
+  }
+
+  function minuteOfDay(now) {
+    const d = new Date(now);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+
+  // Returns the end of the active blocked window, or 0 when the window is off or inactive.
+  // A window whose start equals its end is disabled. Windows may wrap past midnight.
+  function blockWindowUntil(settings, now) {
+    const start = settings.blockWindowStart;
+    const end = settings.blockWindowEnd;
+    if (start === end) return 0;
+    const m = minuteOfDay(now);
+    if (start < end) {
+      return m >= start && m < end ? localAtMinutes(now, end, 0) : 0;
+    }
+    if (m >= start) return localAtMinutes(now, end, 1);
+    if (m < end) return localAtMinutes(now, end, 0);
+    return 0;
+  }
+
+  function nextBlockWindowStart(settings, now) {
+    const start = settings.blockWindowStart;
+    const end = settings.blockWindowEnd;
+    if (start === end || blockWindowUntil(settings, now)) return 0;
+    return localAtMinutes(now, start, minuteOfDay(now) < start ? 0 : 1);
   }
 
   function gameTimesInWindow(times, now) {
@@ -189,6 +228,8 @@
       const type = state.cooldown.reason === 'winStreak' ? 'winStreak' : 'lossStreak';
       reasons.push({ type, until: state.cooldown.until });
     }
+    const windowUntil = blockWindowUntil(s, now);
+    if (windowUntil) reasons.push({ type: 'blockWindow', until: windowUntil });
 
     reasons.sort((a, b) => REASON_ORDER.indexOf(a.type) - REASON_ORDER.indexOf(b.type));
     const locked = reasons.length > 0;
@@ -199,6 +240,7 @@
       unlockAt: locked ? Math.max.apply(null, reasons.map(r => r.until)) : 0,
       reasons,
       nextMidnight: midnight,
+      nextWindowAt: nextBlockWindowStart(s, now),
     };
   }
 

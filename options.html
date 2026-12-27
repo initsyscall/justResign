@@ -44,6 +44,29 @@
         </fieldset>
 
         <fieldset>
+          <legend>Blocked time window</legend>
+
+          <div class="field window-field">
+            <span class="field-text">
+              <span class="field-title">Night block</span>
+              <span class="field-help">Lichess is always blocked during this local-time window. Set start equal to end to turn it off.</span>
+            </span>
+            <div class="window-controls">
+              <label class="window-row">
+                <span>From</span>
+                <input id="blockWindowStart" name="blockWindowStart" type="range" min="0" max="1410" step="30" />
+                <output id="blockWindowStart-label" for="blockWindowStart">00:00</output>
+              </label>
+              <label class="window-row">
+                <span>To</span>
+                <input id="blockWindowEnd" name="blockWindowEnd" type="range" min="0" max="1410" step="30" />
+                <output id="blockWindowEnd-label" for="blockWindowEnd">05:00</output>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset>
           <legend>Streak cooldowns</legend>
 
           <label class="field">

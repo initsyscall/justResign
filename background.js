@@ -87,6 +87,7 @@ function snapshot(state, lock, now) {
     reasons: lock.reasons,
     unlockAt: lock.unlockAt,
     nextMidnight: lock.nextMidnight,
+    nextWindowAt: lock.nextWindowAt,
     now,
   };
 }
@@ -131,16 +132,17 @@ async function syncLock(state, now, forceRedirect) {
     console.error('JustResign: failed to update blocking rules', error);
   }
 
-  if (lock.locked) {
-    if (alarmAt !== lock.unlockAt) {
-      alarmAt = lock.unlockAt;
-      await api.alarms.create(ALARM, { when: lock.unlockAt });
+  const nextAlarm = lock.locked ? lock.unlockAt : lock.nextWindowAt;
+  if (nextAlarm) {
+    if (alarmAt !== nextAlarm) {
+      alarmAt = nextAlarm;
+      await api.alarms.create(ALARM, { when: nextAlarm });
     }
-    if (lockState !== true || forceRedirect) await redirectLichessTabs();
   } else if (alarmAt !== null) {
     alarmAt = null;
     await api.alarms.clear(ALARM);
   }
+  if (lock.locked && (lockState !== true || forceRedirect)) await redirectLichessTabs();
 
   lockState = lock.locked;
   return lock;

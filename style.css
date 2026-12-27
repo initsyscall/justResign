@@ -431,6 +431,34 @@ input:focus-visible {
   font-size: 12px;
 }
 
+.window-controls {
+  display: grid;
+  gap: 8px;
+  flex: none;
+  width: 240px;
+}
+
+.window-row {
+  display: grid;
+  grid-template-columns: 34px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.window-row input[type='range'] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.window-row output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .form-actions {
   display: flex;
   align-items: center;
@@ -703,6 +731,10 @@ body.blocked-page {
     align-items: flex-start;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .window-controls {
+    width: 100%;
   }
 
   .blocked-card {
