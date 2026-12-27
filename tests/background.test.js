@@ -9,10 +9,18 @@ const realDateNow = Date.now;
 const realFetch = globalThis.fetch;
 const API_INTERVAL = 11 * 1000;
 
-function isLichessUrl(url) {
+function matchesPattern(url, pattern) {
+  const m = /^(\*|https?):\/\/([^/]+)\/\*$/.exec(pattern);
+  if (!m) return false;
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' && (u.hostname === 'lichess.org' || u.hostname.endsWith('.lichess.org'));
+    if (m[1] !== '*' && u.protocol !== m[1] + ':') return false;
+    const host = m[2];
+    if (host.startsWith('*.')) {
+      const base = host.slice(2);
+      return u.hostname === base || u.hostname.endsWith('.' + base);
+    }
+    return u.hostname === host;
   } catch (_) {
     return false;
   }
@@ -91,7 +99,7 @@ function createEnv(startNow) {
       },
     },
     tabs: {
-      query: async ({ url }) => env.tabs.filter(t => isLichessUrl(t.url) && url.some(p => p.startsWith('https://'))),
+      query: async ({ url }) => env.tabs.filter(t => url.some(pattern => matchesPattern(t.url, pattern))),
       update: async (id, { url }) => {
         const tab = env.tabs.find(t => t.id === id);
         if (tab) tab.url = url;
@@ -181,6 +189,7 @@ const SETTINGS = {
   cooldownHours: 4,
   blockWindowStart: 0,
   blockWindowEnd: 0,
+  blockedSites: [],
 };
 
 const DEFAULT_SETTINGS = { ...SETTINGS, blockWindowEnd: 5 * 60 };
@@ -544,6 +553,55 @@ test('blocked time window locks across midnight, wraps past midnight, and schedu
   // Start equal to end disables the window and clears any pending start alarm.
   state = await setSettings(env, { blockWindowStart: 0, blockWindowEnd: 0 });
   assertUnlocked(env, state);
+});
+
+test('custom blocked sites normalize, extend DNR rules and redirects, and update while locked', async t => {
+  t.after(restore);
+  const start = new Date(2026, 5, 15, 12, 0, 0).getTime();
+  const env = createEnv(start);
+  let state = await setSettings(env, {
+    maxDailyGames: 1,
+    blockedSites: ['https://www.Example.com/path?x=1', 'lichess.org', 'not a site', 'example.com', 'news.ycombinator.com'],
+  });
+  assert.deepEqual(state.settings.blockedSites, ['example.com', 'news.ycombinator.com']);
+  assert.equal(state.locked, false);
+  assert.equal(env.rules.length, 0);
+
+  state = await env.play('Sit', 'site00001', 'win', start);
+  assert.equal(state.locked, true);
+  assert.equal(state.reason, 'dailyGames');
+  assert.equal(env.rules.length, 2);
+  assert.deepEqual(env.rules[0].condition.requestDomains, ['lichess.org', 'example.com', 'news.ycombinator.com']);
+  assert.deepEqual(env.rules[1].condition.requestDomains, ['lichess.org', 'example.com', 'news.ycombinator.com']);
+  // Bulk redirect includes extra sites, including tabs opened before the lock.
+  assert.equal(env.tabs.find(t => t.id === 1).url, BLOCKED_URL);
+  assert.equal(env.tabs.find(t => t.id === 2).url, BLOCKED_URL);
+  assert.equal(env.tabs.find(t => t.id === 3).url, BLOCKED_URL);
+
+  // Navigation guard redirects a listed site while locked, including subdomains.
+  env.tabs.push({ id: 4, url: 'https://news.ycombinator.com/item?id=1' });
+  env.fireTabUpdated(4, 'https://news.ycombinator.com/item?id=1');
+  // A domain ending in the same suffix is not matched.
+  env.tabs.push({ id: 5, url: 'https://evil-example.com/' });
+  env.fireTabUpdated(5, 'https://evil-example.com/');
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(env.tabs.find(t => t.id === 4).url, BLOCKED_URL);
+  assert.equal(env.tabs.find(t => t.id === 5).url, 'https://evil-example.com/');
+
+  // Editing the list while locked updates the active DNR rules immediately.
+  state = await setSettings(env, { maxDailyGames: 1, blockedSites: ['example.com'] });
+  assert.equal(state.locked, true);
+  assert.deepEqual(env.rules[0].condition.requestDomains, ['lichess.org', 'example.com']);
+
+  env.tabs.push({ id: 6, url: 'https://news.ycombinator.com/' });
+  env.fireTabUpdated(6, 'https://news.ycombinator.com/');
+  state = await env.send({ type: 'GET_STATE' });
+  assert.equal(env.tabs.find(t => t.id === 6).url, 'https://news.ycombinator.com/');
+
+  // Turning the trigger off clears rules; extra sites are no longer redirected.
+  state = await setSettings(env, { maxDailyGames: 0, blockedSites: ['example.com'] });
+  assertUnlocked(env, state);
+  assert.equal(state.settings.blockedSites.length, 1);
 });
 
 test('saving settings applies immediately, normalizes values, and can lock or unlock', async t => {

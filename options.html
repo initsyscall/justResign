@@ -12,11 +12,37 @@
         <img src="icons/icon48.png" alt="" width="38" height="38" />
         <div>
           <h1>JustResign settings</h1>
-          <p class="muted small">Lichess only. Set any limit to 0 to turn it off. Changes apply immediately.</p>
+          <p class="muted small">Lichess plus any extra sites you add. Set any limit to 0 to turn it off. Changes apply immediately.</p>
         </div>
       </header>
 
-      <form id="form" class="options-form stack">
+      <p id="load-msg" class="footnote hidden" role="alert"></p>
+
+      <section id="challenge" class="card challenge hidden" aria-labelledby="challenge-title">
+        <h2 id="challenge-title">Prove you are conscious</h2>
+        <p class="muted small">
+          Settings are locked right now. Type the sentence and solve the math question to continue. Switching tabs
+          resets the question; pasting is disabled.
+        </p>
+        <form id="challenge-form" class="stack" autocomplete="off">
+          <label class="challenge-field">
+            <span class="field-title">Type this sentence</span>
+            <span id="conscious-sentence" class="sentence"></span>
+            <input id="challenge-sentence" name="sentence" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+          </label>
+          <label class="challenge-field">
+            <span class="field-title">Solve</span>
+            <span id="math-question" class="math-question"></span>
+            <input id="challenge-math" name="math" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" required />
+          </label>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Unlock settings</button>
+            <span id="challenge-msg" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </section>
+
+      <form id="form" class="options-form stack hidden">
         <fieldset>
           <legend>Usage limits</legend>
 
@@ -67,6 +93,18 @@
         </fieldset>
 
         <fieldset>
+          <legend>Extra blocked sites</legend>
+
+          <label class="field column" for="blockedSites">
+            <span class="field-text">
+              <span class="field-title">Sites blocked with Lichess</span>
+              <span class="field-help">One domain per line. Blocked whenever any limit, cooldown, or the time window locks. Leave empty to block only Lichess.</span>
+            </span>
+            <textarea id="blockedSites" name="blockedSites" rows="3" spellcheck="false" placeholder="example.com&#10;news.ycombinator.com"></textarea>
+          </label>
+        </fieldset>
+
+        <fieldset>
           <legend>Streak cooldowns</legend>
 
           <label class="field">
@@ -111,7 +149,8 @@
 
       <p class="footnote">
         Username and active time are read from your lichess.org tab. Game results come from the public Lichess games
-        API. No account login, no OAuth token.
+        API. No account login, no OAuth token. Extra sites only need host access so the extension can redirect them
+        while blocked.
       </p>
     </main>
 

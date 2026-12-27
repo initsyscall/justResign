@@ -45,6 +45,34 @@
     return Number.isFinite(n) && n > 0 ? n : fallback;
   }
 
+  function normalizeSite(raw) {
+    if (typeof raw !== 'string') return '';
+    let value = raw.trim().toLowerCase();
+    if (!value) return '';
+    if (!/^[a-z][a-z0-9+.-]*:\/\//.test(value)) value = 'https://' + value;
+    try {
+      const u = new URL(value);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+      let host = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+      if (!host || host.length > 253 || host === 'localhost' || !host.includes('.')) return '';
+      if (!host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return '';
+      return host;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function normalizeBlockedSites(raw) {
+    const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,]+/) : [];
+    const sites = [];
+    for (const item of items) {
+      const host = normalizeSite(item);
+      if (!host || host === 'lichess.org' || host.endsWith('.lichess.org')) continue;
+      if (!sites.includes(host) && sites.length < 50) sites.push(host);
+    }
+    return sites;
+  }
+
   function normalizeSettings(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
@@ -55,6 +83,7 @@
       cooldownHours: toInt(r.cooldownHours, DEFAULTS.cooldownHours, 3, 6),
       blockWindowStart: toInt(r.blockWindowStart, DEFAULTS.blockWindowStart, 0, 1439),
       blockWindowEnd: toInt(r.blockWindowEnd, DEFAULTS.blockWindowEnd, 0, 1439),
+      blockedSites: normalizeBlockedSites(r.blockedSites),
     };
   }
 
@@ -344,6 +373,45 @@
     return { changed, count: games.length, games };
   }
 
+  const CONSCIOUSNESS_SENTENCES = Object.freeze([
+    'I am a conscious human, not a chess engine with a caffeine problem.',
+    'I am awake, aware, and allowed to close the chess tab.',
+    'I am a conscious adult choosing rest over one more blunder.',
+    'I am a thinking person and my evening is worth more than rating points.',
+  ]);
+
+  function randomIndex(length, rng) {
+    const n = Math.floor((typeof rng === 'function' ? rng() : Math.random()) * length);
+    return Math.min(length - 1, Math.max(0, n));
+  }
+
+  function pickConsciousnessSentence(rng) {
+    return CONSCIOUSNESS_SENTENCES[randomIndex(CONSCIOUSNESS_SENTENCES.length, rng)];
+  }
+
+  // Three-digit operands with a three-digit result, for either addition or subtraction.
+  function makeMathProblem(rng) {
+    const random = typeof rng === 'function' ? rng : Math.random;
+    if (random() < 0.5) {
+      const a = 100 + randomIndex(800, random);
+      const b = 100 + randomIndex(1000 - a - 100, random);
+      return { a, b, op: '+', question: a + ' + ' + b, answer: a + b };
+    }
+    const b = 100 + randomIndex(800, random);
+    const a = b + 100 + randomIndex(1000 - (b + 100), random);
+    return { a, b, op: '-', question: a + ' - ' + b, answer: a - b };
+  }
+
+  function checkSentence(input, expected) {
+    const normalize = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return normalize(input) === normalize(expected);
+  }
+
+  function checkMathAnswer(input, answer) {
+    const value = String(input || '').trim();
+    return /^\d+$/.test(value) && Number(value) === answer;
+  }
+
   function reasonLabel(type) {
     return REASON_LABELS[type] || 'Locked';
   }
@@ -387,7 +455,14 @@
     MAX_TICK_MS,
     DEFAULTS,
     REASON_ORDER,
+    normalizeSite,
+    normalizeBlockedSites,
     normalizeSettings,
+    CONSCIOUSNESS_SENTENCES,
+    pickConsciousnessSentence,
+    makeMathProblem,
+    checkSentence,
+    checkMathAnswer,
     dateKey,
     nextMidnight,
     sanitizeState,

@@ -12,6 +12,9 @@
     "https://lichess.org/*",
     "https://*.lichess.org/*"
   ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
   "background": {
     "service_worker": "background.js",
     "scripts": [

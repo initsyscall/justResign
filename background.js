@@ -8,7 +8,6 @@ const STATE_KEY = 'justresign_state';
 const ALARM = 'justresign-unlock';
 const RULE_IDS = [1, 2];
 const BLOCKED_URL = api.runtime.getURL('blocked.html');
-const LICHESS_TAB_PATTERNS = ['https://lichess.org/*', 'https://*.lichess.org/*'];
 const API_BASE = 'https://lichess.org/api/games/user/';
 const API_MIN_INTERVAL_MS = 10 * 1000;
 const API_RATE_LIMIT_MS = 60 * 1000;
@@ -18,38 +17,44 @@ const API_MAX_GAMES = 100;
 // API `since` filters by createdAt; pad so games started before the 24h window but finished inside it are included.
 const API_LOOKBACK_PAD_MS = 6 * 60 * 60 * 1000;
 
-const RULES = [
-  {
-    id: 1,
-    priority: 2,
-    action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
-    condition: { requestDomains: ['lichess.org'], resourceTypes: ['main_frame', 'sub_frame'] },
-  },
-  {
-    id: 2,
-    priority: 1,
-    action: { type: 'block' },
-    condition: {
-      requestDomains: ['lichess.org'],
-      resourceTypes: [
-        'stylesheet',
-        'script',
-        'image',
-        'font',
-        'object',
-        'xmlhttprequest',
-        'ping',
-        'csp_report',
-        'media',
-        'websocket',
-        'other',
-      ],
+function buildRules(domains) {
+  return [
+    {
+      id: 1,
+      priority: 2,
+      action: { type: 'redirect', redirect: { extensionPath: '/blocked.html' } },
+      condition: { requestDomains: domains, resourceTypes: ['main_frame', 'sub_frame'] },
     },
-  },
-];
+    {
+      id: 2,
+      priority: 1,
+      action: { type: 'block' },
+      condition: {
+        requestDomains: domains,
+        resourceTypes: [
+          'stylesheet',
+          'script',
+          'image',
+          'font',
+          'object',
+          'xmlhttprequest',
+          'ping',
+          'csp_report',
+          'media',
+          'websocket',
+          'other',
+        ],
+      },
+    },
+  ];
+}
+
+function blockedDomains(settings) {
+  return ['lichess.org'].concat(Array.isArray(settings.blockedSites) ? settings.blockedSites : []);
+}
 
 // In-memory mirrors of DNR/alarm/lock state. Lost on worker restart, then rebuilt by the next sync.
-let ruleState = null;
+let ruleKey = null;
 let lockState = null;
 let alarmAt = null;
 let apiInFlight = false;
@@ -92,42 +97,51 @@ function snapshot(state, lock, now) {
   };
 }
 
-function isLichessUrl(url) {
+function isBlockedUrl(url, sites) {
   try {
     const u = new URL(url);
-    return (u.protocol === 'https:' || u.protocol === 'http:') && (u.hostname === 'lichess.org' || u.hostname.endsWith('.lichess.org'));
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    const domains = ['lichess.org'].concat(Array.isArray(sites) ? sites : []);
+    return domains.some(domain => host === domain || host.endsWith('.' + domain));
   } catch (_) {
     return false;
   }
 }
 
-async function applyRules(locked) {
-  if (ruleState === locked) return;
+async function applyRules(locked, domains) {
+  const key = locked ? domains.join(',') : '';
+  if (ruleKey === key) return;
   await api.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: RULE_IDS,
-    addRules: locked ? RULES : [],
+    addRules: locked ? buildRules(domains) : [],
   });
-  ruleState = locked;
+  ruleKey = key;
 }
 
-async function redirectLichessTabs() {
+async function redirectBlockedTabs(domains) {
+  const patterns = [];
+  for (const domain of domains) {
+    patterns.push('*://' + domain + '/*', '*://*.' + domain + '/*');
+  }
   try {
-    const tabs = await api.tabs.query({ url: LICHESS_TAB_PATTERNS });
+    const tabs = await api.tabs.query({ url: patterns });
     await Promise.all(
       tabs.map(tab =>
         Promise.resolve(api.tabs.update(tab.id, { url: BLOCKED_URL })).catch(() => undefined),
       ),
     );
   } catch (error) {
-    console.error('JustResign: failed to redirect Lichess tabs', error);
+    console.error('JustResign: failed to redirect blocked tabs', error);
   }
 }
 
 async function syncLock(state, now, forceRedirect) {
   const lock = Core.computeLock(state, now);
+  const domains = blockedDomains(state.settings);
 
   try {
-    await applyRules(lock.locked);
+    await applyRules(lock.locked, domains);
   } catch (error) {
     console.error('JustResign: failed to update blocking rules', error);
   }
@@ -142,7 +156,7 @@ async function syncLock(state, now, forceRedirect) {
     alarmAt = null;
     await api.alarms.clear(ALARM);
   }
-  if (lock.locked && (lockState !== true || forceRedirect)) await redirectLichessTabs();
+  if (lock.locked && (lockState !== true || forceRedirect)) await redirectBlockedTabs(domains);
 
   lockState = lock.locked;
   return lock;
@@ -324,11 +338,12 @@ api.alarms.onAlarm.addListener(alarm => {
 
 api.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const url = (changeInfo && changeInfo.url) || (tab && tab.url);
-  if (!url || !isLichessUrl(url)) return;
+  if (!url || (!url.startsWith('https://') && !url.startsWith('http://'))) return;
 
   enqueue(async () => {
     const now = Date.now();
     const state = await loadState();
+    if (!isBlockedUrl(url, state.settings.blockedSites)) return;
     const dirty = Core.rollover(state, now);
     const lock = Core.computeLock(state, now);
     if (dirty) await saveState(state);

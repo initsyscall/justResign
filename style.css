@@ -69,7 +69,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -429,6 +430,89 @@ input:focus-visible {
   width: 42px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.challenge {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+}
+
+.challenge h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.challenge p {
+  margin: 0;
+}
+
+.challenge-field {
+  display: grid;
+  gap: 5px;
+}
+
+.challenge-field input {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.challenge-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sentence {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.math-question {
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--num);
+}
+
+#challenge-msg {
+  font-size: 13px;
+  color: var(--ok);
+}
+
+#challenge-msg.error {
+  color: var(--danger);
+}
+
+.field.column {
+  display: grid;
+  gap: 8px;
+}
+
+.field textarea {
+  width: 100%;
+  min-height: 86px;
+  resize: vertical;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.field textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .window-controls {

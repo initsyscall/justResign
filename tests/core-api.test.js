@@ -45,6 +45,32 @@ test('parseApiGames maps finished games in the last 24h by user color and ignore
   assert.deepEqual(Core.parseApiGames(raw, '', now), []);
 });
 
+test('blocked site normalization accepts domains/URLs, strips www and paths, dedupes, ignores Lichess/invalid', () => {
+  assert.equal(Core.normalizeSite('https://www.Example.com:443/path?q=1'), 'example.com');
+  assert.equal(Core.normalizeSite('sub.example.com'), 'sub.example.com');
+  assert.equal(Core.normalizeSite('*.example.com'), '');
+  assert.equal(Core.normalizeSite('-bad.com'), '');
+  assert.equal(Core.normalizeSite('localhost'), '');
+  assert.equal(Core.normalizeSite('ftp://example.com'), '');
+  assert.deepEqual(
+    Core.normalizeBlockedSites([
+      'https://www.example.com/foo',
+      'example.com',
+      'lichess.org',
+      'lichess.org/forum',
+      'news.ycombinator.com',
+      'not a site',
+      42,
+    ]),
+    ['example.com', 'news.ycombinator.com'],
+  );
+  assert.deepEqual(Core.normalizeBlockedSites('example.com, https://foo.example.org/x'), [
+    'example.com',
+    'foo.example.org',
+  ]);
+  assert.deepEqual(Core.normalizeBlockedSites(undefined), []);
+});
+
 test('applyApiGames replaces rolling timestamps and applies new outcomes once', () => {
   const now = new Date(2026, 5, 15, 12, 0, 0).getTime();
   const state = Core.sanitizeState({ settings: Core.DEFAULTS }, now);
