@@ -4,21 +4,9 @@ Stop Lichess tilt binges. Daily time and game limits, streak cooldowns, a night 
 
 ## Screenshots
 
-| Blocked (dark) | Blocked (light) |
-| :---: | :---: |
-| ![Streak blocked (dark)](./screenshots/blocked-streak-dark.png) | ![Daily time blocked (light)](./screenshots/blocked-daily-time-light.png) |
+![Streak blocked (dark)](./screenshots/blocked-streak-dark.png)
 
-| Settings (dark) | Settings (light) |
-| :---: | :---: |
-| ![Settings (dark)](./screenshots/options-dark.png) | ![Settings (light)](./screenshots/options-light.png) |
-
-| Locked settings (dark) | Locked settings (light) |
-| :---: | :---: |
-| ![Settings challenge (dark)](./screenshots/challenge-dark.png) | ![Settings challenge (light)](./screenshots/challenge-light.png) |
-
-| Popup open | Popup locked |
-| :---: | :---: |
-| ![Popup open (dark)](./screenshots/popup-open-dark.png) | ![Popup locked (light)](./screenshots/popup-locked-light.png) |
+More in [screenshots/screenshots.md](./screenshots/screenshots.md).
 
 ## Triggers (defaults)
 
