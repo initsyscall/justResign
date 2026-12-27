@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JustResign",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Stop Lichess tilt binges. Daily time and game limits plus win/loss streak cooldowns, enforced with network-level blocking.",
   "permissions": [
     "storage",
