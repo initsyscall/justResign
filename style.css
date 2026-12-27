@@ -342,52 +342,65 @@ input:focus-visible {
 .page {
   max-width: 640px;
   margin: 0 auto;
-  padding: 28px 20px 48px;
+  padding: 36px 24px 56px;
 }
 
 .page.narrow {
-  max-width: 560px;
+  max-width: 620px;
 }
 
 .page-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+  padding: 0 2px;
 }
 
 .page-head h1 {
-  font-size: 20px;
+  font-size: 22px;
+  letter-spacing: -0.01em;
 }
 
 .page-head p {
-  margin: 2px 0 0;
+  margin: 3px 0 0;
+  font-size: 13px;
+}
+
+.page-head img {
+  border-radius: 10px;
+}
+
+.options-form {
+  gap: 16px;
 }
 
 .options-form fieldset {
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 16px;
   background: var(--surface);
-  padding: 4px 16px 6px;
+  padding: 16px 20px 6px;
   margin: 0;
   display: grid;
   min-width: 0;
+  box-shadow: 0 10px 28px -24px color-mix(in srgb, var(--bg) 90%, transparent);
 }
 
 .options-form legend {
-  padding: 0 6px;
+  padding: 0 8px;
+  margin-left: -6px;
   font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
   color: var(--accent);
-  font-weight: 700;
+  font-weight: 750;
 }
 
 .field {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 12px 0;
+  gap: 22px;
+  padding: 15px 0;
   border-top: 1px solid var(--border);
 }
 
@@ -397,37 +410,55 @@ input:focus-visible {
 
 .field-text {
   display: grid;
-  gap: 2px;
+  gap: 3px;
+  min-width: 0;
 }
 
 .field-title {
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .field-help {
   color: var(--muted);
   font-size: 12px;
+  line-height: 1.4;
 }
 
 .input-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: none;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .input-wrap input {
-  width: 76px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 7px 8px;
+  width: 64px;
+  background: transparent;
+  border: 0;
+  padding: 9px 0;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
+.input-wrap input:focus-visible {
+  outline: none;
+}
+
 .input-wrap .unit {
-  width: 42px;
+  width: auto;
+  min-width: 34px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -494,7 +525,7 @@ input:focus-visible {
 
 .field.column {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .field textarea {
@@ -503,8 +534,8 @@ input:focus-visible {
   resize: vertical;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: 10px;
+  padding: 9px 11px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   line-height: 1.5;
@@ -517,9 +548,13 @@ input:focus-visible {
 
 .window-controls {
   display: grid;
-  gap: 8px;
+  gap: 9px;
   flex: none;
-  width: 240px;
+  width: 248px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
 }
 
 .window-row {
@@ -548,6 +583,11 @@ input:focus-visible {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+
+.form-actions .btn {
+  padding: 10px 18px;
 }
 
 #save-msg {

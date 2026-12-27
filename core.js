@@ -374,10 +374,7 @@
   }
 
   const CONSCIOUSNESS_SENTENCES = Object.freeze([
-    'I am a conscious human, not a chess engine with a caffeine problem.',
-    'I am awake, aware, and allowed to close the chess tab.',
-    'I am a conscious adult choosing rest over one more blunder.',
-    'I am a thinking person and my evening is worth more than rating points.',
+    'Im concious that i want to acess settings even tho im blocked im not changing setting just to give away free elo again.',
   ]);
 
   function randomIndex(length, rng) {
@@ -389,16 +386,16 @@
     return CONSCIOUSNESS_SENTENCES[randomIndex(CONSCIOUSNESS_SENTENCES.length, rng)];
   }
 
-  // Three-digit operands with a three-digit result, for either addition or subtraction.
+  // Two-digit operands with a two-digit result, for either addition or subtraction.
   function makeMathProblem(rng) {
     const random = typeof rng === 'function' ? rng : Math.random;
     if (random() < 0.5) {
-      const a = 100 + randomIndex(800, random);
-      const b = 100 + randomIndex(1000 - a - 100, random);
+      const a = 10 + randomIndex(80, random);
+      const b = 10 + randomIndex(90 - a, random);
       return { a, b, op: '+', question: a + ' + ' + b, answer: a + b };
     }
-    const b = 100 + randomIndex(800, random);
-    const a = b + 100 + randomIndex(1000 - (b + 100), random);
+    const b = 10 + randomIndex(80, random);
+    const a = b + 10 + randomIndex(90 - b, random);
     return { a, b, op: '-', question: a + ' - ' + b, answer: a - b };
   }
 

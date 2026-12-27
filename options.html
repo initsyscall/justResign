@@ -9,10 +9,10 @@
   <body>
     <main class="page narrow stack">
       <header class="page-head">
-        <img src="icons/icon48.png" alt="" width="38" height="38" />
+        <img src="icons/icon48.png" alt="" width="42" height="42" />
         <div>
           <h1>JustResign settings</h1>
-          <p class="muted small">Lichess plus any extra sites you add. Set any limit to 0 to turn it off. Changes apply immediately.</p>
+          <p class="muted small">Lichess and extra sites. Set a limit to 0 to turn it off.</p>
         </div>
       </header>
 
@@ -49,7 +49,7 @@
           <label class="field">
             <span class="field-text">
               <span class="field-title">Max daily time</span>
-              <span class="field-help">Active time anywhere on lichess.org since local midnight. Highest-priority lock.</span>
+              <span class="field-help">Active time on Lichess since midnight.</span>
             </span>
             <span class="input-wrap">
               <input id="maxDailyMinutes" name="maxDailyMinutes" type="number" min="0" max="1440" step="1" inputmode="numeric" required />
@@ -60,7 +60,7 @@
           <label class="field">
             <span class="field-text">
               <span class="field-title">Max games in 24h</span>
-              <span class="field-help">All finished rated and unrated games in a rolling 24-hour window, across all formats and time controls.</span>
+              <span class="field-help">Finished rated and unrated games in a rolling 24 hours.</span>
             </span>
             <span class="input-wrap">
               <input id="maxDailyGames" name="maxDailyGames" type="number" min="0" max="500" step="1" inputmode="numeric" required />
@@ -70,12 +70,49 @@
         </fieldset>
 
         <fieldset>
+          <legend>Streak cooldowns</legend>
+
+          <label class="field">
+            <span class="field-text">
+              <span class="field-title">Max winning streak</span>
+              <span class="field-help">Lock after this many wins in a row.</span>
+            </span>
+            <span class="input-wrap">
+              <input id="maxWinStreak" name="maxWinStreak" type="number" min="0" max="100" step="1" inputmode="numeric" required />
+              <span class="unit">wins</span>
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field-text">
+              <span class="field-title">Max losing streak</span>
+              <span class="field-help">Lock after this many losses in a row. Draws reset both.</span>
+            </span>
+            <span class="input-wrap">
+              <input id="maxLossStreak" name="maxLossStreak" type="number" min="0" max="100" step="1" inputmode="numeric" required />
+              <span class="unit">losses</span>
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field-text">
+              <span class="field-title">Cooldown length</span>
+              <span class="field-help">How long a streak lock lasts.</span>
+            </span>
+            <span class="input-wrap">
+              <input id="cooldownHours" name="cooldownHours" type="number" min="3" max="6" step="1" inputmode="numeric" required />
+              <span class="unit">hours</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset>
           <legend>Blocked time window</legend>
 
           <div class="field window-field">
             <span class="field-text">
-              <span class="field-title">Night block</span>
-              <span class="field-help">Lichess is always blocked during this local-time window. Set start equal to end to turn it off.</span>
+              <span class="field-title">Blocked Window</span>
+              <span class="field-help">Always blocked during this local-time window. Set From = To to disable.</span>
             </span>
             <div class="window-controls">
               <label class="window-row">
@@ -98,46 +135,9 @@
           <label class="field column" for="blockedSites">
             <span class="field-text">
               <span class="field-title">Sites blocked with Lichess</span>
-              <span class="field-help">One domain per line. Blocked whenever any limit, cooldown, or the time window locks. Leave empty to block only Lichess.</span>
+              <span class="field-help">One domain per line. Blocked whenever any limit, cooldown, or window locks.</span>
             </span>
             <textarea id="blockedSites" name="blockedSites" rows="3" spellcheck="false" placeholder="example.com&#10;news.ycombinator.com"></textarea>
-          </label>
-        </fieldset>
-
-        <fieldset>
-          <legend>Streak cooldowns</legend>
-
-          <label class="field">
-            <span class="field-text">
-              <span class="field-title">Max winning streak</span>
-              <span class="field-help">Walk away on a high note after this many wins in a row.</span>
-            </span>
-            <span class="input-wrap">
-              <input id="maxWinStreak" name="maxWinStreak" type="number" min="0" max="100" step="1" inputmode="numeric" required />
-              <span class="unit">wins</span>
-            </span>
-          </label>
-
-          <label class="field">
-            <span class="field-text">
-              <span class="field-title">Max losing streak</span>
-              <span class="field-help">Tilt guardrail. Draws break both streaks.</span>
-            </span>
-            <span class="input-wrap">
-              <input id="maxLossStreak" name="maxLossStreak" type="number" min="0" max="100" step="1" inputmode="numeric" required />
-              <span class="unit">losses</span>
-            </span>
-          </label>
-
-          <label class="field">
-            <span class="field-text">
-              <span class="field-title">Cooldown length</span>
-              <span class="field-help">Lockout for either streak trigger, measured from the moment it fires. Midnight does not clear it.</span>
-            </span>
-            <span class="input-wrap">
-              <input id="cooldownHours" name="cooldownHours" type="number" min="3" max="6" step="1" inputmode="numeric" required />
-              <span class="unit">hours</span>
-            </span>
           </label>
         </fieldset>
 
@@ -148,9 +148,8 @@
       </form>
 
       <p class="footnote">
-        Username and active time are read from your lichess.org tab. Game results come from the public Lichess games
-        API. No account login, no OAuth token. Extra sites only need host access so the extension can redirect them
-        while blocked.
+        No account login or OAuth token. Username, active time, and game results come from your Lichess tab and the
+        public Lichess API. Extra sites need host access only to redirect while blocked.
       </p>
     </main>
 
