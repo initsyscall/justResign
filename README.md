@@ -30,8 +30,14 @@ More in [screenshots/screenshots.md](./screenshots/screenshots.md).
 
 ## Install
 
-- **Chrome/Edge**: `chrome://extensions` → Developer mode → Load unpacked.
-- **Firefox 115+**: `about:debugging` → Load Temporary Add-on → select `manifest.json`.
+### Chrome / Chromium
+1. Download [justResign-chrome-v1.1.0.crx](https://github.com/initsyscall/justResign/releases/download/v1.1.0/justResign-chrome-v1.1.0.crx).
+2. Open your browser's extensions page (`chrome://extensions`, `edge://extensions`, `brave://extensions`, etc.).
+3. Enable **Developer mode**.
+4. Drag the downloaded `.crx` file onto the page. If your browser blocks off-store installs, rename it to `.zip`, extract it, click **Load unpacked**, and select the extracted folder.
+
+### Firefox
+The Firefox listing is under submission and awaiting human review; it will be linked here once accepted. Meanwhile: `about:debugging` → **This Firefox** → **Load Temporary Add-on** → select `manifest.json`.
 
 Both browsers use the same `manifest.json`.
 
