@@ -2,9 +2,7 @@
 
 Stop Lichess tilt binges. Daily time and game limits, streak cooldowns, a night block window, and optional extra blocked sites — enforced with network-level blocking.
 
-## Screenshots
-
-![Streak blocked (dark)](./screenshots/blocked-streak-dark.png)
+![JustResign intro](./justresign-intro.gif)
 
 More in [screenshots/screenshots.md](./screenshots/screenshots.md).
 
