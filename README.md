@@ -37,9 +37,7 @@ More in [screenshots/screenshots.md](./screenshots/screenshots.md).
 4. Drag the downloaded `.crx` file onto the page. If your browser blocks off-store installs, rename it to `.zip`, extract it, click **Load unpacked**, and select the extracted folder.
 
 ### Firefox
-The Firefox listing is under submission and awaiting human review; it will be linked here once accepted. Meanwhile: `about:debugging` → **This Firefox** → **Load Temporary Add-on** → select `manifest.json`.
-
-Both browsers use the same `manifest.json`.
+Install from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/justresign/).
 
 ## Permissions
 
